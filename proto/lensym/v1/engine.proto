@@ -70,8 +70,10 @@ message RunProgress {
 
 message RunSummary {
   uint32 paths_completed = 1;
-  // Hex digest over the per-path event-log hashes in path-index order. Same
-  // scenario + seed + engine version gives the same hash.
+  // Lowercase hex SHA-256 of the concatenated 32-byte per-path event-log hashes, in
+  // path-index order. A path's log hash is the SHA-256 of its canonical event-log
+  // bytes (format in engine/crates/lensym-engine/src/log.rs). Same scenario + seed +
+  // num_paths + engine version gives the same hash.
   string result_hash = 2;
   // Rows the sink wrote for this run, so the API can cross-check the store.
   uint64 rows_written = 3;
