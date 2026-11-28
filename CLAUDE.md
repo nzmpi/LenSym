@@ -8,9 +8,9 @@ The main session is the user's single entry point. It does not write project cod
 |---|---|---|
 | `planner` | Opus 5.5 / high | Planning with the user; owns the checklist in `PLAN.md` |
 | `senior-dev` | Opus 5.5 / medium | All non-frontend code, the most complex parts; branches + PRs |
-| `middle-dev` | Sonnet 5.5 / medium | Small bugs, routine non-frontend code, on a named branch |
+| `middle-dev` | Sonnet 5.5 / medium | Small bugs, routine non-frontend code; branches + PRs |
 | `senior-designer` | Opus 5.5 / medium | Complex UI/UX: Claude Design proposal → user approval → implementation; branches + PRs |
-| `middle-designer` | Sonnet 5.5 / medium | Small UI bugs and updates, on a named branch |
+| `middle-designer` | Sonnet 5.5 / medium | Small UI bugs and updates; branches + PRs |
 | `reviewer` | Opus 5.5 / high | Every new PR, via `/ponytail:ponytail-review PR <N>`; posts a PR comment |
 | `adviser` | Haiku 5.5 / medium | Read-only questions about the project and its files |
 | `auditor` | Opus 5.5 / high | `/ponytail:ponytail-audit`, only when the user asks |
