@@ -8,21 +8,16 @@ on:
 permissions:
   contents: read
 
-# hashFiles() is not available in job-level `if:`, so each job checks out and
-# guards its steps on a "part exists" output; jobs stay green while a part is absent.
-# rust is guarded on engine/Cargo.lock: cargo cannot run on a workspace with no members.
+# hashFiles() is not available in job-level `if:`, so jobs whose part may still be
+# absent (contracts) check out and guard their steps on a "part exists" output.
 jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - id: part
-        run: echo "exists=${{ hashFiles('engine/Cargo.lock') != '' }}" >> "$GITHUB_OUTPUT"
-      - if: steps.part.outputs.exists == 'true'
-        working-directory: engine
+      - working-directory: engine
         run: rustup toolchain install
-      - if: steps.part.outputs.exists == 'true'
-        working-directory: engine
+      - working-directory: engine
         run: |
           cargo fmt --all --check
           cargo clippy --workspace --all-targets -- -D warnings
