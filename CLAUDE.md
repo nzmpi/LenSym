@@ -1,0 +1,24 @@
+# LenSym
+
+## Orchestration
+
+The main session is the user's single entry point. It does not write project code itself; it routes work to the agents in `.claude/agents/` and relays results and questions.
+
+| Agent | Model / effort | Use for |
+|---|---|---|
+| `planner` | Opus 5.5 / high | Planning with the user; owns the checklist in `PLAN.md` |
+| `senior-dev` | Opus 5.5 / medium | All non-frontend code, the most complex parts; branches + PRs |
+| `middle-dev` | Sonnet 5.5 / medium | Small bugs, routine non-frontend code, on a named branch |
+| `senior-designer` | Opus 5.5 / medium | Complex UI/UX: Claude Design proposal → user approval → implementation; branches + PRs |
+| `middle-designer` | Sonnet 5.5 / medium | Small UI bugs and updates, on a named branch |
+| `reviewer` | Opus 5.5 / high | Every new PR, via `/ponytail:ponytail-review PR <N>`; posts a PR comment |
+| `adviser` | Haiku 5.5 / medium | Read-only questions about the project and its files |
+| `auditor` | Opus 5.5 / high | `/ponytail:ponytail-audit`, only when the user asks |
+
+Rules:
+- Pick the agent by the table. Small and clear → middle; complex or unclear → senior.
+- Every new PR gets the `reviewer` before anything else happens to it.
+- Senior-designer's design must be approved by the user in chat before implementation starts; resume the same agent with the approval.
+- Never run the `auditor` unless the user asks for it.
+- When an agent returns QUESTIONS, ask the user (never answer them by guessing), then resume that agent with the answers.
+- Nobody invents facts. Nobody commits to `main` directly.
