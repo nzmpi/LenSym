@@ -13,10 +13,9 @@
         "liquidationBonusBps": 10500,
         "reserveFactorBps": 1500,
         "rateStrategy": {
-          "optimalUsageRatio": "800000000000000000000000000",
-          "baseVariableBorrowRate": "0",
-          "variableRateSlope1": "33000000000000000000000000",
-          "variableRateSlope2": "800000000000000000000000000"
+          "optimalUsageRatioBps": 8000,
+          "variableRateSlope1Bps": 330,
+          "variableRateSlope2Bps": 8000
         }
       },
       "priceProcess": {
@@ -38,10 +37,9 @@
         "liquidationBonusBps": 10450,
         "reserveFactorBps": 1000,
         "rateStrategy": {
-          "optimalUsageRatio": "900000000000000000000000000",
-          "baseVariableBorrowRate": "0",
-          "variableRateSlope1": "60000000000000000000000000",
-          "variableRateSlope2": "600000000000000000000000000"
+          "optimalUsageRatioBps": 9000,
+          "variableRateSlope1Bps": 600,
+          "variableRateSlope2Bps": 6000
         }
       },
       "priceProcess": {
@@ -72,6 +70,5 @@
     "delayMs": "1200000",
     "dropProbability": "10000000000000000",
     "halts": [{ "startMs": "3600000", "endMs": "7200000" }]
-  },
-  "closeFactorBps": 5000
+  }
 }

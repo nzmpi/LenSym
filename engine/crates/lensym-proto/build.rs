@@ -13,6 +13,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .register_descriptors(&descriptors)?
         .build(&[".lensym"])?;
 
-    println!("cargo:rerun-if-changed={PROTO_ROOT}");
+    // Only the schema: proto/gen and proto/dist are written by the TS build.
+    println!("cargo:rerun-if-changed={PROTO_ROOT}/lensym");
     Ok(())
 }

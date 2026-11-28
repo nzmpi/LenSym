@@ -11,8 +11,10 @@ import "lensym/v1/scenario.proto";
 // run as started as soon as it is accepted, and re-attach to a running run after
 // an API restart or a dropped connection.
 service EngineService {
-  // Validates the request and starts the run in the background.
-  // ALREADY_EXISTS if run_id is already known, INVALID_ARGUMENT for a bad scenario.
+  // Validates the request and starts the run in the background. Idempotent: a repeat
+  // call with the same run_id and an identical request returns the original response
+  // (so a retry after a lost reply recovers the metadata). ALREADY_EXISTS only if the
+  // run_id is known with a different request; INVALID_ARGUMENT for a bad scenario.
   rpc StartRun(StartRunRequest) returns (StartRunResponse);
   // Streams progress of a run. The stream ends after exactly one terminal message
   // (summary, failure or cancelled). Calling it again for a finished run the engine
@@ -36,8 +38,9 @@ message StartRunResponse {
   // Engine build identity, stored in run metadata.
   string engine_version = 1;
   string git_sha = 2;
-  // Hex digest of the scenario as the engine received it, computed by the engine
-  // so there is one hashing implementation. Algorithm is fixed per engine version.
+  // Lowercase hex SHA-256 of the prost binary encoding of the decoded Scenario, so the
+  // API and the CLI (JSON input) agree. Stable: prost encodes in field-number order,
+  // drops unknown fields, and these messages have no maps.
   string scenario_hash = 3;
 }
 

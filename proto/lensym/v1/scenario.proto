@@ -22,9 +22,9 @@ message Scenario {
   repeated Position positions = 5;
   repeated Liquidator liquidators = 6;
   Bridge bridge = 7;
-  // Share of a position's debt one liquidation may repay, in bps. Aave v3 keeps the
-  // close factor protocol-wide, not per reserve, so it lives here.
-  uint32 close_factor_bps = 8;
+  // Was a single close factor; Aave v3.7.0's close factor is protocol constants, which the engine uses.
+  reserved 8;
+  reserved "close_factor_bps";
 }
 
 message Asset {
@@ -49,12 +49,13 @@ message ReserveParams {
   InterestRateStrategy rate_strategy = 5;
 }
 
-// Aave v3 DefaultReserveInterestRateStrategy (kinked variable rate). All rays.
+// Aave v3.7.0 DefaultReserveInterestRateStrategyV2 (kinked variable rate). Stored in bps
+// like Aave's InterestRateData; the engine converts to ray as n * 1e23.
 message InterestRateStrategy {
-  string optimal_usage_ratio = 1;
-  string base_variable_borrow_rate = 2;
-  string variable_rate_slope1 = 3;
-  string variable_rate_slope2 = 4;
+  uint32 optimal_usage_ratio_bps = 1;
+  uint32 base_variable_borrow_rate_bps = 2;
+  uint32 variable_rate_slope1_bps = 3;
+  uint32 variable_rate_slope2_bps = 4;
 }
 
 message PriceProcess {
