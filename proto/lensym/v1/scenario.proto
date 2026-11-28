@@ -1,0 +1,144 @@
+syntax = "proto3";
+
+package lensym.v1;
+
+// Number conventions (all chosen so a scenario survives ProtoJSON and JS unchanged):
+// - Fixed-point values are base-10 integer strings: "wad" = 1e18 scale, "ray" = 1e27 scale.
+//   A leading "-" is allowed only where a field says "signed".
+//   Example: 0.8 as wad = "800000000000000000".
+// - Token amounts are base-10 integer strings in the token's smallest unit (scaled by `decimals`).
+// - Basis points (1e4 = 100%) are uint32, matching Aave v3's reserve configuration.
+// - Times are simulated milliseconds from the start of the run (uint64).
+// - There are no floats: JSON float parsing is not guaranteed bit-exact, which would break replay.
+
+// A complete, self-contained stress scenario. Its ProtoJSON form is what lives in
+// scenarios/*.json and in PostgreSQL.
+message Scenario {
+  string name = 1;
+  string description = 2;
+  // Simulated time span of each path, in ms.
+  uint64 horizon_ms = 3;
+  repeated Asset assets = 4;
+  repeated Position positions = 5;
+  repeated Liquidator liquidators = 6;
+  Bridge bridge = 7;
+  // Was a single close factor; Aave v3.7.0's close factor is protocol constants, which the engine uses.
+  reserved 8;
+  reserved "close_factor_bps";
+}
+
+message Asset {
+  // Unique key; positions, liquidators and amounts refer to assets by symbol.
+  string symbol = 1;
+  uint32 decimals = 2;
+  // Starting USD price, wad.
+  string initial_price = 3;
+  ReserveParams reserve = 4;
+  PriceProcess price_process = 5;
+  Liquidity liquidity = 6;
+  Oracle oracle = 7;
+}
+
+// Aave v3 reserve configuration.
+message ReserveParams {
+  uint32 ltv_bps = 1;
+  uint32 liquidation_threshold_bps = 2;
+  // Includes the 100% principal, as in Aave v3 (10500 = 5% bonus).
+  uint32 liquidation_bonus_bps = 3;
+  uint32 reserve_factor_bps = 4;
+  InterestRateStrategy rate_strategy = 5;
+}
+
+// Aave v3.7.0 DefaultReserveInterestRateStrategyV2 (kinked variable rate). Stored in bps
+// like Aave's InterestRateData; the engine converts to ray as n * 1e23.
+message InterestRateStrategy {
+  uint32 optimal_usage_ratio_bps = 1;
+  uint32 base_variable_borrow_rate_bps = 2;
+  uint32 variable_rate_slope1_bps = 3;
+  uint32 variable_rate_slope2_bps = 4;
+}
+
+message PriceProcess {
+  // Interval between price ticks, in ms.
+  uint64 tick_interval_ms = 1;
+  Gbm gbm = 2;
+  // Unset means no jumps.
+  Jumps jumps = 3;
+  repeated PriceShock shocks = 4;
+}
+
+// Geometric Brownian motion, annualised.
+message Gbm {
+  // Signed wad.
+  string drift = 1;
+  // Wad.
+  string volatility = 2;
+}
+
+// Compound Poisson jumps in log price, annualised intensity.
+message Jumps {
+  // Expected jumps per year, wad.
+  string intensity = 1;
+  // Mean of the log jump size, signed wad.
+  string mean = 2;
+  // Standard deviation of the log jump size, wad.
+  string stddev = 3;
+}
+
+// A scripted price move applied on top of the stochastic process.
+message PriceShock {
+  uint64 at_ms = 1;
+  // Multiplies the current price, wad ("600000000000000000" = -40%).
+  string multiplier = 2;
+}
+
+message Liquidity {
+  // USD notional (wad) whose sale moves the execution price by 1%.
+  string depth_usd = 1;
+}
+
+// Chainlink-style push oracle.
+message Oracle {
+  // Max time between updates, in ms.
+  uint64 heartbeat_ms = 1;
+  // Price move that forces an update before the heartbeat, in bps.
+  uint32 deviation_threshold_bps = 2;
+  // Delay from a market price to the oracle price being visible on chain, in ms.
+  uint64 latency_ms = 3;
+}
+
+// Cross-chain bridge used for moving collateral and liquidator capital.
+message Bridge {
+  uint64 delay_ms = 1;
+  // Probability a transfer is lost, wad.
+  string drop_probability = 2;
+  repeated TimeWindow halts = 3;
+}
+
+// Half-open interval [start_ms, end_ms).
+message TimeWindow {
+  uint64 start_ms = 1;
+  uint64 end_ms = 2;
+}
+
+// An initial account. Pure lenders have supplies and no borrows.
+message Position {
+  string account = 1;
+  repeated TokenAmount supplies = 2;
+  repeated TokenAmount borrows = 3;
+}
+
+message TokenAmount {
+  string asset = 1;
+  // Token units.
+  string amount = 2;
+}
+
+message Liquidator {
+  string name = 1;
+  // Delay from a position becoming liquidatable (as seen on chain) to the liquidation tx, in ms.
+  uint64 reaction_delay_ms = 2;
+  repeated TokenAmount capital = 3;
+  // Gas cost per liquidation in USD, wad.
+  string gas_cost_usd = 4;
+}

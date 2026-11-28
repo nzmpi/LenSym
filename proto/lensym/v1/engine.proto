@@ -1,0 +1,90 @@
+syntax = "proto3";
+
+package lensym.v1;
+
+import "lensym/v1/scenario.proto";
+
+// The simulation engine. The API owns run ids and run status; the engine runs
+// scenarios and writes bulk results to its result sink.
+//
+// StartRun is unary and progress is a separate stream so the API can record the
+// run as started as soon as it is accepted, and re-attach to a running run after
+// an API restart or a dropped connection.
+service EngineService {
+  // Validates the request and starts the run in the background. Idempotent: a repeat
+  // call with the same run_id and an identical request returns the original response
+  // (so a retry after a lost reply recovers the metadata). ALREADY_EXISTS only if the
+  // run_id is known with a different request; INVALID_ARGUMENT for a bad scenario.
+  rpc StartRun(StartRunRequest) returns (StartRunResponse);
+  // Streams progress of a run. The stream ends after exactly one terminal message
+  // (summary, failure or cancelled). Calling it again for a finished run the engine
+  // still remembers replays the terminal message; NOT_FOUND otherwise.
+  rpc StreamProgress(StreamProgressRequest) returns (stream StreamProgressResponse);
+  // Requests cancellation. The run's stream then ends with `cancelled`.
+  rpc CancelRun(CancelRunRequest) returns (CancelRunResponse);
+}
+
+message StartRunRequest {
+  // Assigned by the API; every result row carries it.
+  string run_id = 1;
+  // The full scenario, inline: the engine has no database, and a self-contained
+  // request is what makes a run replayable from its metadata alone.
+  Scenario scenario = 2;
+  uint64 master_seed = 3;
+  uint32 num_paths = 4;
+}
+
+message StartRunResponse {
+  // Engine build identity, stored in run metadata.
+  string engine_version = 1;
+  string git_sha = 2;
+  // Lowercase hex SHA-256 of the prost binary encoding of the decoded Scenario, so the
+  // API and the CLI (JSON input) agree. Stable: prost encodes in field-number order,
+  // drops unknown fields, and these messages have no maps.
+  string scenario_hash = 3;
+}
+
+message StreamProgressRequest {
+  string run_id = 1;
+}
+
+message StreamProgressResponse {
+  string run_id = 1;
+  oneof update {
+    // Non-terminal.
+    RunProgress progress = 2;
+    // Terminal: success. Sent only after the result sink has durably written every
+    // row of the run, so the API may mark the run complete on receipt.
+    RunSummary summary = 3;
+    // Terminal: the run or its result write failed. Rows written so far may exist.
+    RunFailure failure = 4;
+    // Terminal: cancelled by CancelRun. Rows written so far may exist.
+    RunCancelled cancelled = 5;
+  }
+}
+
+message RunProgress {
+  uint32 paths_completed = 1;
+  uint32 paths_total = 2;
+}
+
+message RunSummary {
+  uint32 paths_completed = 1;
+  // Hex digest over the per-path event-log hashes in path-index order. Same
+  // scenario + seed + engine version gives the same hash.
+  string result_hash = 2;
+  // Rows the sink wrote for this run, so the API can cross-check the store.
+  uint64 rows_written = 3;
+}
+
+message RunFailure {
+  string message = 1;
+}
+
+message RunCancelled {}
+
+message CancelRunRequest {
+  string run_id = 1;
+}
+
+message CancelRunResponse {}
