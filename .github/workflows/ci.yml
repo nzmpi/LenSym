@@ -18,9 +18,8 @@ jobs:
       - id: part
         run: echo "exists=${{ hashFiles('engine/Cargo.toml') != '' }}" >> "$GITHUB_OUTPUT"
       - if: steps.part.outputs.exists == 'true'
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+        working-directory: engine
+        run: rustup toolchain install
       - if: steps.part.outputs.exists == 'true'
         working-directory: engine
         run: |
@@ -38,6 +37,8 @@ jobs:
         run: echo "exists=${{ hashFiles('contracts/foundry.toml') != '' }}" >> "$GITHUB_OUTPUT"
       - if: steps.part.outputs.exists == 'true'
         uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
       - if: steps.part.outputs.exists == 'true'
         working-directory: contracts
         run: |
@@ -53,7 +54,7 @@ jobs:
       - if: steps.part.outputs.exists == 'true'
         uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: 22.23.5
       - if: steps.part.outputs.exists == 'true'
         run: |
           npm ci
@@ -74,3 +75,5 @@ jobs:
           lint: true
           format: false
           breaking: false
+          pr_comment: false
+          push: false
