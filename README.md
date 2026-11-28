@@ -1,1 +1,36 @@
-LenSym
+# LenSym
+
+LenSym is a replayable, deterministic simulator of an Aave v3-style lending protocol under stress: price moves, liquidity shortages, delayed oracles, bridge failures and liquidations. A Rust engine serves simulations over gRPC, a TypeScript API sits in front of it, and a React UI drives it. Results go to PostgreSQL and ClickHouse, Foundry parity tests check the model against the real contracts, and Python notebooks analyse the output. It is a single-user local tool run through Docker Compose.
+
+The protocol model is based on Aave v3 ([aave-dao/aave-v3-origin](https://github.com/aave-dao/aave-v3-origin), BUSL-1.1).
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `engine/` | Rust workspace (simulation engine, gRPC server) |
+| `proto/` | Protobuf definitions shared by engine and API |
+| `contracts/` | Foundry project for parity tests |
+| `api/` | TypeScript API |
+| `web/` | React + Vite UI |
+| `notebooks/` | Python notebooks (uv) |
+| `infra/` | Docker Compose services |
+| `scenarios/` | Stress scenario definitions |
+
+Not every directory exists yet; they are added as the project is built.
+
+## Prerequisites
+
+- Rust 1.100.1 via rustup (`engine/rust-toolchain.toml` selects it)
+- Node 22.23.5
+- Foundry 1.5.1
+- Docker with Compose
+- Python >=3.14 with uv 0.13.x
+
+## Quick start
+
+```sh
+docker compose up
+```
+
+This starts PostgreSQL 18 and ClickHouse 26.8, both bound to 127.0.0.1 only. Their credentials (user, password and database all `lensym`) are dev defaults committed in `infra/docker-compose.yml`; this is a local-only tool, so do not expose these ports or reuse the credentials anywhere else.
