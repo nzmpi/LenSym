@@ -2,7 +2,7 @@
 
 LenSym is a replayable, deterministic simulator of an Aave v3-style lending protocol under stress: price moves, liquidity shortages, delayed oracles, bridge failures and liquidations. A Rust engine serves simulations over gRPC, a TypeScript API sits in front of it, and a React UI drives it. Results go to PostgreSQL and ClickHouse, Foundry parity tests check the model against the real contracts, and Python notebooks analyse the output. It is a single-user local tool run through Docker Compose.
 
-The protocol model is based on Aave v3 ([aave-dao/aave-v3-origin](https://github.com/aave-dao/aave-v3-origin), BUSL-1.1).
+The protocol model is based on Aave v3 ([aave-dao/aave-v3-origin](https://github.com/aave-dao/aave-v3-origin), BUSL-1.1). `engine/crates/lensym-math` ports Aave code and stays under BUSL-1.1.
 
 ## Layout
 

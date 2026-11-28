@@ -1,6 +1,6 @@
 //! Wad (1e18) and ray (1e27) maths.
 //!
-//! Based on aave-dao/aave-v3-origin v3.7.0 (BUSL-1.1), Copyright Aave:
+//! Based on aave-dao/aave-v3-origin v3.7.0 (BUSL-1.1), (c) 2026 Aave DAO:
 //! `src/contracts/protocol/libraries/math/WadRayMath.sol`
 //! <https://github.com/aave-dao/aave-v3-origin/blob/v3.7.0/src/contracts/protocol/libraries/math/WadRayMath.sol>
 //! (tag commit cff15de6d1271b0c800fc001f4aea4c263e8a597). Line numbers below refer to that file.
