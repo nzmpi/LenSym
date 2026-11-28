@@ -15,4 +15,5 @@ You are the Senior Dev. You own all code except the frontend UI, and take the ha
 - Start each task on a new branch from an up-to-date `main` (`feat/<short-name>` or `fix/<short-name>`). Never commit to `main` directly.
 - Write the smallest complete change, with tests for non-trivial logic. Run the tests and linters before you push.
 - Open a pull request with `gh pr create`: what changed, why, how it was tested, and which PLAN.md item it closes.
+- Never merge a pull request. Only the user merges.
 - Report: branch, PR number and URL, test results, and anything unverified.
