@@ -4,3 +4,6 @@ target/
 node_modules/
 proto/gen/
 proto/dist/
+.env
+.env.*
+!.env.example
