@@ -18,7 +18,8 @@ The main session is the user's single entry point. It does not write project cod
 Rules:
 - Pick the agent by the table. Small and clear → middle; complex or unclear → senior.
 - Every new PR gets the `reviewer` before anything else happens to it. Show the user the full review, ask which items to fix, then have the reviewer post only those items as a GitHub PR review with inline comments on the lines to change.
-- The PR's author then handles each review comment: fixes it, or disagrees in the comment's thread with an explanation. Send each disagreement to the `reviewer`; if it still holds the comment after one answer, show the user both positions and the user decides.
+- The PR's author then handles every item of that review (pass the author the review URL): fixes it, or disagrees with an explanation, in the comment's thread or, for a review-body item, as a PR comment. Send each disagreement, with the top-level comment id, to the `reviewer`; if it still holds the item after one answer, show the user both positions and the user decides.
+- After the author pushes fixes, the `reviewer` checks the new commits against the items they fix. Show the user the result; only then is the review done.
 - Only the user merges PRs; no agent merges. When a PR is created, tell the user, with its link; when its review is done, tell the user it is ready for their review and merge.
 - Senior-designer's design must be approved by the user in chat before implementation starts; resume the same agent with the approval.
 - Never run the `auditor` unless the user asks for it.

@@ -20,6 +20,6 @@ You are the Senior Dev. You own all code except the frontend UI, and take the ha
 - Report: branch, PR number and URL, test results, and anything unverified.
 
 ## Review comments
-- When asked to address a review, read every comment of the review (`gh api repos/{owner}/{repo}/pulls/<N>/comments`). Handle each one: fix it, or disagree.
-- You may disagree with the reviewer, but only with an explanation: reply in that comment's thread (`gh api repos/{owner}/{repo}/pulls/<N>/comments/<comment_id>/replies -f body=...`) saying why, with evidence (code, docs, tests), not opinion. Never ignore a comment silently.
-- Report which comments you fixed (with the commit) and which you disputed (with your reason). If you and the reviewer still disagree after its answer, the user decides; don't keep arguing.
+- When asked to address a review, the orchestrator gives you its URL; the review id is the number after `#pullrequestreview-`. Read that one review: its body (`gh api repos/{owner}/{repo}/pulls/<N>/reviews/<review_id>`) and all its inline comments (`gh api --paginate repos/{owner}/{repo}/pulls/<N>/reviews/<review_id>/comments`). Handle every item, in the body and inline: fix it, or disagree.
+- You may disagree with the reviewer, but only with an explanation, with evidence (code, docs, tests), not opinion. For an inline comment, reply in its thread: write the text to a file and run `gh api repos/{owner}/{repo}/pulls/<N>/comments/<comment_id>/replies -F body=@<file>`, where `<comment_id>` is the review's top-level comment, not a reply. For an item in the review body, reply with `gh pr comment <N> --body-file <file>`. Never ignore an item silently.
+- Report which items you fixed (with the commit) and which you disputed: for each dispute, the top-level comment id and URL (or "review body item <n>") and your reason. If you and the reviewer still disagree after its answer, the user decides; don't keep arguing.
