@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # labeled/unlabeled so adding "buf skip breaking" re-runs with the new labels
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
 
