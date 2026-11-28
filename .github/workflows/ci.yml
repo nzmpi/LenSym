@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# hashFiles() is not available in job-level `if:`, so each job checks out and
+# guards its steps on a "part exists" output; jobs stay green while a part is absent.
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: part
+        run: echo "exists=${{ hashFiles('engine/Cargo.toml') != '' }}" >> "$GITHUB_OUTPUT"
+      - if: steps.part.outputs.exists == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - if: steps.part.outputs.exists == 'true'
+        working-directory: engine
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - id: part
+        run: echo "exists=${{ hashFiles('contracts/foundry.toml') != '' }}" >> "$GITHUB_OUTPUT"
+      - if: steps.part.outputs.exists == 'true'
+        uses: foundry-rs/foundry-toolchain@v1
+      - if: steps.part.outputs.exists == 'true'
+        working-directory: contracts
+        run: |
+          forge fmt --check
+          forge test
+
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: part
+        run: echo "exists=${{ hashFiles('package-lock.json') != '' }}" >> "$GITHUB_OUTPUT"
+      - if: steps.part.outputs.exists == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - if: steps.part.outputs.exists == 'true'
+        run: |
+          npm ci
+          npm run lint --workspaces --if-present
+          npm run typecheck --workspaces --if-present
+          npm test --workspaces --if-present
+
+  proto:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: part
+        run: echo "exists=${{ hashFiles('proto/buf.yaml') != '' }}" >> "$GITHUB_OUTPUT"
+      - if: steps.part.outputs.exists == 'true'
+        uses: bufbuild/buf-action@v1
+        with:
+          input: proto
+          lint: true
+          format: false
+          breaking: false
