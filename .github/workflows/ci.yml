@@ -10,13 +10,14 @@ permissions:
 
 # hashFiles() is not available in job-level `if:`, so each job checks out and
 # guards its steps on a "part exists" output; jobs stay green while a part is absent.
+# rust is guarded on engine/Cargo.lock: cargo cannot run on a workspace with no members.
 jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - id: part
-        run: echo "exists=${{ hashFiles('engine/Cargo.toml') != '' }}" >> "$GITHUB_OUTPUT"
+        run: echo "exists=${{ hashFiles('engine/Cargo.lock') != '' }}" >> "$GITHUB_OUTPUT"
       - if: steps.part.outputs.exists == 'true'
         working-directory: engine
         run: rustup toolchain install
@@ -49,14 +50,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - id: part
-        run: echo "exists=${{ hashFiles('package-lock.json') != '' }}" >> "$GITHUB_OUTPUT"
-      - if: steps.part.outputs.exists == 'true'
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22.23.5
-      - if: steps.part.outputs.exists == 'true'
-        run: |
+      - run: |
           npm ci
           npm run lint --workspaces --if-present
           npm run typecheck --workspaces --if-present
