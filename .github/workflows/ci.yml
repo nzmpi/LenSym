@@ -63,10 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - id: part
-        run: echo "exists=${{ hashFiles('proto/buf.yaml') != '' }}" >> "$GITHUB_OUTPUT"
-      - if: steps.part.outputs.exists == 'true'
-        uses: bufbuild/buf-action@v1
+      - uses: bufbuild/buf-action@v1
         with:
           input: proto
           lint: true

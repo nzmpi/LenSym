@@ -1,0 +1,77 @@
+{
+  "name": "eth-crash",
+  "description": "ETH drops 40% at t=1h with a lagging oracle and a halted bridge.",
+  "horizonMs": "86400000",
+  "assets": [
+    {
+      "symbol": "WETH",
+      "decimals": 18,
+      "initialPrice": "3000000000000000000000",
+      "reserve": {
+        "ltvBps": 8000,
+        "liquidationThresholdBps": 8250,
+        "liquidationBonusBps": 10500,
+        "reserveFactorBps": 1500,
+        "rateStrategy": {
+          "optimalUsageRatio": "800000000000000000000000000",
+          "baseVariableBorrowRate": "0",
+          "variableRateSlope1": "33000000000000000000000000",
+          "variableRateSlope2": "800000000000000000000000000"
+        }
+      },
+      "priceProcess": {
+        "tickIntervalMs": "12000",
+        "gbm": { "drift": "-50000000000000000", "volatility": "800000000000000000" },
+        "jumps": { "intensity": "2000000000000000000", "mean": "-100000000000000000", "stddev": "50000000000000000" },
+        "shocks": [{ "atMs": "3600000", "multiplier": "600000000000000000" }]
+      },
+      "liquidity": { "depthUsd": "5000000000000000000000000" },
+      "oracle": { "heartbeatMs": "3600000", "deviationThresholdBps": 50, "latencyMs": "24000" }
+    },
+    {
+      "symbol": "USDC",
+      "decimals": 6,
+      "initialPrice": "1000000000000000000",
+      "reserve": {
+        "ltvBps": 7500,
+        "liquidationThresholdBps": 7800,
+        "liquidationBonusBps": 10450,
+        "reserveFactorBps": 1000,
+        "rateStrategy": {
+          "optimalUsageRatio": "900000000000000000000000000",
+          "baseVariableBorrowRate": "0",
+          "variableRateSlope1": "60000000000000000000000000",
+          "variableRateSlope2": "600000000000000000000000000"
+        }
+      },
+      "priceProcess": {
+        "tickIntervalMs": "12000",
+        "gbm": { "drift": "0", "volatility": "10000000000000000" }
+      },
+      "liquidity": { "depthUsd": "50000000000000000000000000" },
+      "oracle": { "heartbeatMs": "86400000", "deviationThresholdBps": 10, "latencyMs": "12000" }
+    }
+  ],
+  "positions": [
+    { "account": "lender", "supplies": [{ "asset": "USDC", "amount": "10000000000000" }] },
+    {
+      "account": "borrower-1",
+      "supplies": [{ "asset": "WETH", "amount": "100000000000000000000" }],
+      "borrows": [{ "asset": "USDC", "amount": "200000000000" }]
+    }
+  ],
+  "liquidators": [
+    {
+      "name": "bot-1",
+      "reactionDelayMs": "12000",
+      "capital": [{ "asset": "USDC", "amount": "1000000000000" }],
+      "gasCostUsd": "5000000000000000000"
+    }
+  ],
+  "bridge": {
+    "delayMs": "1200000",
+    "dropProbability": "10000000000000000",
+    "halts": [{ "startMs": "3600000", "endMs": "7200000" }]
+  },
+  "closeFactorBps": 5000
+}

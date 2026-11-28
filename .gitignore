@@ -2,3 +2,5 @@ PLAN.md
 .claude/worktrees/
 target/
 node_modules/
+proto/gen/
+proto/dist/
