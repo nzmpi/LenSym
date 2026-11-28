@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # labeled/unlabeled so adding "buf skip breaking" re-runs with the new labels
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
 
@@ -63,6 +65,8 @@ jobs:
           input: proto
           lint: true
           format: false
-          breaking: false
+          # breaking: default runs on pull_request only, against the PR base sha's proto/
+          # (breaking_against defaults to clone_url#format=git,commit=<base>,subdir=proto).
+          # Add the "buf skip breaking" label for an intentional break.
           pr_comment: false
           push: false
