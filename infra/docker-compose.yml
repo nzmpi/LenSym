@@ -11,7 +11,7 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U lensym -d lensym"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lensym -d lensym"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -24,7 +24,6 @@ services:
       CLICKHOUSE_PASSWORD: lensym
     ports:
       - "127.0.0.1:8123:8123"
-      - "127.0.0.1:9000:9000"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
     ulimits:
