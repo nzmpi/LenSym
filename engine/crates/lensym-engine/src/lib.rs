@@ -28,12 +28,14 @@ pub trait Model {
 
     /// Runs after [`Model::apply`] and schedules follow-up events. All randomness lives
     /// here and must reach the state only through event payloads, or replay diverges.
+    /// Do not change the model here, including through `Cell`/`RefCell`: replay calls
+    /// only `apply`.
     fn react(&self, now: u64, event: &Self::Event, ctx: &mut Ctx<'_, Self::Event>);
 
     fn state_hash(&self) -> [u8; 32];
 }
 
-/// What [`Model::react`] may touch: the clock, the path's RNG and the queue.
+/// What [`Model::react`] may touch: the path's RNG and the queue.
 pub struct Ctx<'a, E> {
     now: u64,
     queue: &'a mut Queue<E>,
@@ -41,10 +43,6 @@ pub struct Ctx<'a, E> {
 }
 
 impl<E> Ctx<'_, E> {
-    pub fn now(&self) -> u64 {
-        self.now
-    }
-
     pub fn rng(&mut self) -> &mut ChaCha8Rng {
         self.rng
     }

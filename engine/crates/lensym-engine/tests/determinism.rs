@@ -99,8 +99,23 @@ fn replay_from_serialised_log_gives_same_state() {
 
 #[test]
 fn truncated_log_is_rejected() {
+    use lensym_engine::DecodeError;
     let bytes = run(SEED, 0).1.encode();
-    assert!(EventLog::<Step>::decode(&bytes[..bytes.len() - 1]).is_err());
+    // Cut inside the last payload, inside the first time, inside the first length.
+    for cut in [bytes.len() - 1, 5, 10] {
+        assert!(matches!(
+            EventLog::<Step>::decode(&bytes[..cut]),
+            Err(DecodeError::Truncated)
+        ));
+    }
+    // A payload prost cannot parse: length 1, byte 0xff (unterminated varint).
+    let mut bad = 0u64.to_le_bytes().to_vec();
+    bad.extend(1u32.to_le_bytes());
+    bad.push(0xff);
+    assert!(matches!(
+        EventLog::<Step>::decode(&bad),
+        Err(DecodeError::Event(_))
+    ));
 }
 
 /// Path log hashes for all paths, computed on `threads` OS threads, each taking every
