@@ -94,7 +94,7 @@ LenSym is a replayable simulator for a lending protocol under stress: changing p
 
 ### M5: Storage
 - [ ] PostgreSQL schema and migrations: scenarios (with versions), runs (status, seed, scenario version, engine version, result hash, timestamps), as node-pg-migrate migrations in `api/` that the API applies at boot before it serves requests `[senior-dev]`
-- [ ] ClickHouse schema as migrations in `infra/` (the only owner of the table layout): `events`, `path_timeseries`, `run_metrics`, keyed by run_id and path; `.sql` files mounted into the ClickHouse image's `/docker-entrypoint-initdb.d` so a clean `docker compose up` creates them (senior-dev confirms the image runs them on an empty volume) `[senior-dev]`
+- [ ] ClickHouse schema as migrations in `infra/` (the only owner of the table layout): `events`, `path_timeseries`, `run_metrics`, keyed by run_id and path; `.sql` files mounted into the ClickHouse image's `/docker-entrypoint-initdb.d` so a clean `docker compose up` creates them; the SQL is idempotent (`CREATE ... IF NOT EXISTS`). The image runs these files only when the data volume is empty, so applying a schema change to an existing local setup needs `docker compose down -v` (or setting `CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS=1`) `[senior-dev]`
 - [ ] ClickHouse result sink in the engine (batched inserts) behind the M4 sink interface; integration test against the compose ClickHouse that a run's rows read back match its log hash. Database tests stay out of the default run (`#[ignore]`d); add a CI job that starts the compose databases and runs `cargo test -- --ignored` `[senior-dev]`
 
 ### M6: TypeScript API (`api/`)
