@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/lensym-proto"]
+members = ["crates/lensym-engine", "crates/lensym-proto"]
 resolver = "3"
 
 [workspace.package]
