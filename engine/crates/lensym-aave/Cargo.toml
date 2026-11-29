@@ -9,3 +9,6 @@ publish = false
 [dependencies]
 lensym-math = { path = "../lensym-math" }
 ruint = "=1.21.1"
+
+[dev-dependencies]
+serde_json = "=1.0.154"
