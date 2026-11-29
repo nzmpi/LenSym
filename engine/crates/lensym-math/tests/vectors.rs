@@ -12,6 +12,40 @@ use lensym_math::percentage::*;
 use lensym_math::wad_ray::*;
 use serde_json::Value;
 
+/// Vector files replayed by a Rust test: the first three here, the rest in
+/// `lensym-aave/tests/vectors.rs`.
+const REPLAYED: &[&str] = &[
+    "wad_ray_math.json",
+    "percentage_math.json",
+    "math_utils.json",
+    "interest_rate_strategy.json",
+    "liquidation.json",
+];
+/// Committed vector files with no Rust replay yet. A file moves to `REPLAYED` with its test.
+const NOT_YET_REPLAYED: &[&str] = &[];
+
+/// Every `contracts/vectors/*.json` must be listed, so a new file can't go unchecked silently.
+#[test]
+fn every_vector_file_is_accounted_for() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../contracts/vectors");
+    let mut found: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    let mut known: Vec<String> = REPLAYED
+        .iter()
+        .chain(NOT_YET_REPLAYED)
+        .map(|s| s.to_string())
+        .collect();
+    found.sort();
+    known.sort();
+    assert_eq!(
+        found, known,
+        "contracts/vectors/*.json changed: add the new file's Rust replay to REPLAYED, or list it in NOT_YET_REPLAYED"
+    );
+}
+
 /// Runs every case of `contracts/vectors/<file>` through `run(fn, inputs)` (`None` = reverted)
 /// and fails listing the mismatches. `count` must equal the number of cases read.
 fn check(file: &str, run: impl Fn(&str, &[U256]) -> Option<Vec<U256>>) {
