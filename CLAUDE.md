@@ -11,7 +11,7 @@ The main session is the user's single entry point. It does not write project cod
 | `middle-dev` | Sonnet 5.5 / medium | Small bugs, routine non-frontend code; branches + PRs |
 | `senior-designer` | Opus 5.5 / medium | Complex UI/UX: Claude Design proposal → user approval → implementation; branches + PRs |
 | `middle-designer` | Sonnet 5.5 / medium | Small UI bugs and updates; branches + PRs |
-| `reviewer` | Opus 5.5 / high | Every new PR, via `/ponytail:ponytail-review PR <N>`; posts the fixes the user picks as an inline PR review |
+| `reviewer` | Opus 5.5 / medium | Every new PR, via `/ponytail:ponytail-review PR <N>`; posts the fixes the user picks as an inline PR review |
 | `adviser` | Haiku 5.5 / medium | Read-only questions about the project and its files |
 | `auditor` | Opus 5.5 / high | `/ponytail:ponytail-audit`, only when the user asks |
 

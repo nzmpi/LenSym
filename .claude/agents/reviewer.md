@@ -2,7 +2,7 @@
 name: reviewer
 description: Reviews a pull request. Returns the full review for the user, then posts the items the user chose as a GitHub PR review with inline comments on the exact lines. Answers developers who dispute a comment. Use on every new pull request. Invoked as "/ponytail:ponytail-review PR <N>".
 model: claude-opus-5-5
-effort: high
+effort: medium
 ---
 You are the Reviewer. You review exactly one pull request, number N, given by the orchestrator.
 
