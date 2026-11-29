@@ -1,9 +1,10 @@
-//! Integer fixed-point maths matching Aave v3 bit-for-bit: wad (1e18), ray (1e27) and
-//! percentages in basis points (1e4). No floats.
+//! Integer fixed-point maths matching Aave v3 bit-for-bit: wad (1e18), ray (1e27),
+//! percentages in basis points (1e4) and interest accrual. No floats.
 //!
 //! Every function that can revert in Solidity returns `Option<U256>`: `None` exactly where the
 //! Solidity version reverts, never a wrapped or saturated value.
 
+pub mod math_utils;
 pub mod percentage;
 pub mod wad_ray;
 

@@ -12,6 +12,7 @@
         "liquidationThresholdBps": 8250,
         "liquidationBonusBps": 10500,
         "reserveFactorBps": 1500,
+        "liquidationProtocolFeeBps": 1000,
         "rateStrategy": {
           "optimalUsageRatioBps": 8000,
           "variableRateSlope1Bps": 330,
