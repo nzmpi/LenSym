@@ -12,7 +12,7 @@ differs from the committed files. `forge test` replays the files against the lib
 
 ## Format
 
-Every file has the same shape:
+Every pure-function file (all except `pool_scenarios.json`) has the same shape:
 
 ```json
 {
@@ -121,6 +121,107 @@ inputs (8):
 outputs (3): `collateralAmount` to the liquidator (collateral units, fee already removed),
 `debtAmountNeeded` (debt units), `liquidationProtocolFee` amount (collateral units).
 
-Not covered yet: the close factor, the dust (`MIN_LEFTOVER_BASE`) check and the health factor,
-which live inline in `executeLiquidationCall` / `GenericLogic.calculateUserAccountData` and need
-full Pool state.
+The close factor, the dust check, the health factor and TokenMath rounding need full Pool state;
+they are covered by `pool_scenarios.json` below.
+
+## `pool_scenarios.json`
+
+Scenarios run on a full aave-v3-origin v3.7.0 testnet market: the Pool, PoolConfigurator,
+AaveOracle, aTokens and variable debt tokens deployed by aave's own
+`AaveV3BatchOrchestration.deployAaveV3` and listed by its `tests/mocks/AaveV3TestListing.sol`.
+This is the same setup as `tests/utils/TestnetProcedures.sol`, without its
+`detectFoundryLibrariesAndDelete()` check, which needs ffi (src/PoolRunner.sol). Each
+scenario starts from that fresh market, so a replay starts from empty reserves.
+
+Regenerate (from `contracts/`): `forge script script/GeneratePoolVectors.s.sol`.
+`test/PoolScenarios.t.sol` replays the configs and actions from the file on a fresh market. Every
+step's recorded object must match exactly.
+
+Only the features the LenSym Rust model supports are used. There is no e-mode, isolation, caps,
+flash loans, `receiveAToken` (always `false`) or on-behalf-of: every user acts for themselves.
+Wallets are not modelled. Before each `supply`, `repay` and `liquidationCall`, the acting user's
+underlying balance is set to 1e36, and every user has approved the Pool.
+
+```json
+{
+  "source": "aave-dao/aave-v3-origin v3.7.0 Pool (testnet market)",
+  "scenarios": [
+    {"name": "...", "reserves": [{"symbol": "USDX", "config": ["6", "100000000", ...]}, ...], "steps": [
+      {"timestamp": "1700000000", "action": "supply", "args": ["1", "2", "10000000000000000000"],
+       "reverts": false, "error": "", "outputs": [],
+       "reserves": [{...}, {...}, {...}], "users": [{..., "positions": [{...}, {...}, {...}]}, ...]}
+    ]}
+  ]
+}
+```
+
+All integers are base-10 strings.
+
+**Reserves.** The index is the Aave reserve id: `0` USDX (6 decimals), `1` WBTC (8), `2` WETH
+(18). `config` is set before the first step:
+
+| # | field | unit |
+|---|---|---|
+| 0 | `decimals` | fixed by the token |
+| 1 | `price` | base currency, USD with 8 decimals |
+| 2 | `ltv` | bps |
+| 3 | `liquidationThreshold` | bps |
+| 4 | `liquidationBonus` | bps, includes the 100% (`10500` = 5% bonus) |
+| 5 | `reserveFactor` | bps |
+| 6 | `liquidationProtocolFee` | bps of the bonus |
+| 7 | `optimalUsageRatio` | bps |
+| 8 | `baseVariableBorrowRate` | bps |
+| 9 | `variableRateSlope1` | bps |
+| 10 | `variableRateSlope2` | bps |
+
+**Users.** Index `0` is the liquidity provider, `1` the borrower, `2` the liquidator.
+
+**Steps** run in order. `timestamp` is the block time in seconds; time only moves between steps.
+Interest accrues lazily, as in Aave, when a step touches a reserve.
+
+| action | args | outputs |
+|---|---|---|
+| `supply` | user, reserve, amount | none |
+| `withdraw` | user, reserve, amount (`2^256-1` = all) | amount withdrawn |
+| `borrow` | user, reserve, amount (variable rate) | none |
+| `repay` | user, reserve, amount (`2^256-1` = all debt) | amount repaid |
+| `setPrice` | reserve, price | none |
+| `liquidationCall` | liquidator, borrower, collateral reserve, debt reserve, `debtToCover` (`2^256-1` = max) | debt repaid, collateral received by the liquidator, protocol fee (collateral units) |
+
+`reverts` is `true` when the Pool call reverted. `outputs` is then `[]` and `error` holds the
+Aave error name, e.g. `MustNotLeaveDust`, `HealthFactorNotBelowThreshold`, `InvalidBurnAmount`.
+The generator accepts only Pool errors from `Errors.sol` that the model can hit, `Panic(0x11)`,
+`Panic(0x12)` and `EmptyRevert`; anything else aborts it. The liquidation outputs come from the
+`LiquidationCall` event and from the collateral aToken `Transfer` from the borrower to the
+treasury.
+
+After every step, including reverted ones, the Pool state is recorded:
+
+- `reserves[r]`: `liquidityIndex`, `variableBorrowIndex` (ray, as stored), `currentLiquidityRate`,
+  `currentVariableBorrowRate` (ray), `lastUpdateTimestamp`, `accruedToTreasury` (scaled),
+  `virtualUnderlyingBalance`, `deficit`, `scaledATokenSupply`, `scaledDebtSupply`,
+  `treasuryScaledAToken` (the treasury's scaled aToken balance, i.e. minted liquidation fees).
+- `users[u]`: `getUserAccountData`, i.e. `totalCollateralBase`, `totalDebtBase`,
+  `availableBorrowsBase` (base currency), `currentLiquidationThreshold`, `ltv` (bps),
+  `healthFactor` (wad, `2^256-1` with no debt). `positions[r]` holds `scaledAToken`, `scaledDebt`
+  and `collateral` (the user's use-as-collateral flag).
+
+**Scenarios.**
+
+| name | covers |
+|---|---|
+| `close_factor_hf_between_095_and_1` | HF in (0.95, 1), positions above $2000: capped at 50% of total debt; then HF back above 1 |
+| `close_factor_hf_below_095` | HF < 0.95: whole reserve debt |
+| `close_factor_debt_below_base_threshold` | HF > 0.95 but reserve debt < $2000: whole debt |
+| `close_factor_collateral_below_base_threshold` | HF > 0.95 but reserve collateral < $2000: no cap, limited by collateral |
+| `close_factor_reserve_debt_below_half_of_total` | HF > 0.95, reserve debt <= 50% of total: whole reserve debt |
+| `health_factor_exactly_1` | HF == 1e18 is not liquidatable; one hour of interest later it is |
+| `dust_revert_then_full_cover` | `MustNotLeaveDust`, then the whole-debt exemption |
+| `dust_exempt_collateral_consumed` | all of one collateral seized with < $1000 debt left |
+| `bad_debt_two_debt_reserves` | all collateral seized: remaining debt in two reserves becomes deficit |
+| `same_asset_liquidation` | collateral and debt in the same reserve |
+| `rounding_non_1_ray_indexes` | slope-2 rates, long warps, 1-wei repay (`InvalidBurnAmount`), 1-wei borrow/supply/withdraw, repay and withdraw of everything |
+| `protocol_fee_full_seizure_non_1_index` | protocol fee on a full seizure with a grown liquidity index |
+| `protocol_fee_cap_full_seizure` | ceil-rounded scaled fee exceeds the remaining balance: fee capped (1 wei lower) |
+| `partial_cover_custom_bonus_and_fee` | explicit `debtToCover`, 8% bonus with no fee, 100% fee on another reserve |
+| `validation_reverts` | `InvalidAmount`, `LtvValidationFailed`, `NoDebtOfSelectedType`, `CollateralCannotCoverNewBorrow`, `NotEnoughAvailableUserBalance`, `HealthFactorLowerThanLiquidationThreshold`, `HealthFactorNotBelowThreshold`, `SelfLiquidation`, `CollateralCannotBeLiquidated`, `SpecifiedCurrencyNotBorrowedByUser` |
