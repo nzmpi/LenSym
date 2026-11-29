@@ -47,6 +47,8 @@ message ReserveParams {
   uint32 liquidation_bonus_bps = 3;
   uint32 reserve_factor_bps = 4;
   InterestRateStrategy rate_strategy = 5;
+  // Treasury's share of the liquidation bonus (1000 = 10% of the bonus); 0 = no fee.
+  uint32 liquidation_protocol_fee_bps = 6;
 }
 
 // Aave v3.7.0 DefaultReserveInterestRateStrategyV2 (kinked variable rate). Stored in bps

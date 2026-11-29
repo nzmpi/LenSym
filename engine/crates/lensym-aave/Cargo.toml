@@ -1,0 +1,11 @@
+[package]
+name = "lensym-aave"
+version = "0.1.0"
+edition.workspace = true
+# Ports logic from aave-dao/aave-v3-origin (BUSL-1.1); see the header of each file in src/.
+license = "BUSL-1.1"
+publish = false
+
+[dependencies]
+lensym-math = { path = "../lensym-math" }
+ruint = "=1.21.1"
