@@ -1,6 +1,6 @@
 {
   "source": "aave-dao/aave-v3-origin v3.7.0 src/contracts/protocol/libraries/logic/LiquidationLogic.sol",
-  "count": 609,
+  "count": 611,
   "cases": [
     {"fn": "calculateAvailableCollateralToLiquidate", "inputs": ["0", "200000000000", "1000000000000000000", "100000000", "1000000", "0", "0", "10000"], "outputs": ["0", "0", "0"], "reverts": false},
     {"fn": "calculateAvailableCollateralToLiquidate", "inputs": ["1000", "200000000000", "1000000000000000000", "100000000", "1000000", "0", "0", "10000"], "outputs": ["0", "0", "0"], "reverts": false},
@@ -579,6 +579,8 @@
     {"fn": "calculateAvailableCollateralToLiquidate", "inputs": ["1000", "100000000", "1000000", "6000000000000", "100000000", "100000000000000", "1000000000000000", "11000"], "outputs": ["990909090909090", "1515151515151", "9090909090910"], "reverts": false},
     {"fn": "calculateAvailableCollateralToLiquidate", "inputs": ["10000", "100000000", "1000000", "6000000000000", "100000000", "100000000000000", "1000000000000000", "11000"], "outputs": ["909090909090909", "1515151515151", "90909090909091"], "reverts": false},
     {"fn": "calculateAvailableCollateralToLiquidate", "inputs": ["1000", "0", "1000000000000000000", "100000000", "1000000", "1000000", "1000000000000000000", "10500"], "outputs": [], "reverts": true},
+    {"fn": "calculateAvailableCollateralToLiquidate", "inputs": ["0", "100000000", "1000000000000000000", "100000000", "1000000000000000000", "1157920892373161954235709850086879078532699846656406", "1000000000000000000", "10500"], "outputs": [], "reverts": true},
+    {"fn": "calculateAvailableCollateralToLiquidate", "inputs": ["0", "100000000", "1000000000000000000", "100000000", "1000000000000000000", "1157920892373161954235709850086879078532699846656405", "1000000000000000000", "10500"], "outputs": ["1000000000000000000", "952380952380952381", "0"], "reverts": false},
     {"fn": "calculateAvailableCollateralToLiquidate", "inputs": ["2229", "75392813885369", "10", "62674458023812", "100000000000", "230", "240805097061926686853683153147", "14248"], "outputs": ["0", "230", "0"], "reverts": false},
     {"fn": "calculateAvailableCollateralToLiquidate", "inputs": ["490", "19765589041", "1000000000", "53430398424973", "1000000000000000", "1193214", "1210", "14664"], "outputs": ["1191", "305249", "19"], "reverts": false},
     {"fn": "calculateAvailableCollateralToLiquidate", "inputs": ["5902", "14342439866146", "10000000", "2545741342093", "1000000000", "35693752941404387773696973244", "232512663850852111711415310228", "11498"], "outputs": ["67244635003516103105327558", "35693752941404387773696973244", "5601372689431723356430601"], "reverts": false},

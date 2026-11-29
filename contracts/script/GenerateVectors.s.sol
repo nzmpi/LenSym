@@ -111,6 +111,7 @@ contract GenerateVectors is Script {
                 10001,
                 10500,
                 12345,
+                8000, // percentDiv(2, 8000) is a half-up tie
                 WAD,
                 RAY,
                 U128,
@@ -206,6 +207,9 @@ contract GenerateVectors is Script {
             uint256[5] memory st = [_rand() % 1e30, 0, 0, _rand() % 1e30, i % 2 == 0 ? 0 : _rand() % 1e28];
             _addRate(p, st, _rand() % 10001);
         }
+        _addRate(params[0], [MAX, 0, 0, 1, 0], 0); // availableLiquidity + totalDebt overflows
+        _addRate(params[0], [uint256(0), 0, 0, MAX / RAY + 1, 0], 0); // totalDebt.rayDiv overflows
+        _addRate(params[0], [uint256(1000 * WAD), 0, 0, WAD, 0], 10001); // reserveFactor > 100%: underflow
     }
 
     function _liquidation() private {
@@ -233,6 +237,8 @@ contract GenerateVectors is Script {
             }
         }
         _addLiq(1000, [uint256(0), 1e18, 1e8, 1e6], 1e6, 1e18, 10500); // zero collateral price: div by zero
+        _addLiq(0, [uint256(1e8), 1e18, 1e8, 1e18], MAX / 1e26 + 1, 1e18, 10500); // dp * cover * cu overflows
+        _addLiq(0, [uint256(1e8), 1e18, 1e8, 1e18], MAX / 1e26, 1e18, 10500); // just fits
         for (uint256 i; i < 32; i++) {
             uint256[4] memory pr = [1 + _rand() % 1e14, 10 ** (_rand() % 19), 1 + _rand() % 1e14, 10 ** (_rand() % 19)];
             _addLiq(_rand() % 10001, pr, _rand() % 1e30, _rand() % 1e30, 10000 + _rand() % 5001);
@@ -319,7 +325,7 @@ contract GenerateVectors is Script {
         }
     }
 
-    function _list(uint256[20] memory a) private pure returns (uint256[] memory r) {
+    function _list(uint256[21] memory a) private pure returns (uint256[] memory r) {
         r = new uint256[](a.length);
         for (uint256 i; i < a.length; i++) {
             r[i] = a[i];
@@ -350,7 +356,13 @@ contract GenerateVectors is Script {
             string memory line = string.concat('    {"fn": "', fns[i], '", "inputs": ', _strs(ins[i]));
             try h.run(fns[i], ins[i]) returns (uint256[] memory out) {
                 line = string.concat(line, ', "outputs": ', _strs(out), ', "reverts": false}');
-            } catch {
+            } catch (bytes memory err) {
+                // Aave's own reverts only: empty (assembly revert(0, 0)), Panic 0x11 (over/underflow), Panic 0x12 (div by 0).
+                require(
+                    err.length == 0 || keccak256(err) == keccak256(abi.encodeWithSignature("Panic(uint256)", 0x11))
+                        || keccak256(err) == keccak256(abi.encodeWithSignature("Panic(uint256)", 0x12)),
+                    string.concat("not an Aave revert: ", fns[i])
+                );
                 line = string.concat(line, ', "outputs": [], "reverts": true}');
             }
             vm.writeLine(path, i + 1 == fns.length ? line : string.concat(line, ","));

@@ -12,6 +12,7 @@ remappings = [
   "aave-v3-origin/=lib/aave-v3-origin/src/contracts/",
   "forge-std/=lib/aave-v3-origin/lib/forge-std/src/",
   "openzeppelin-contracts/=lib/aave-v3-origin/lib/solidity-utils/lib/openzeppelin-contracts-upgradeable/lib/openzeppelin-contracts/",
+  "solidity-utils/=lib/aave-v3-origin/lib/solidity-utils/src/",
 ]
 fs_permissions = [{ access = "read-write", path = "./vectors" }]
 # The generator queues ~10k cases in storage, far above the default 2^30 script gas limit.
