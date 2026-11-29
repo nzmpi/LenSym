@@ -495,3 +495,171 @@ fn config_validation() {
     (c.ltv, c.liquidation_threshold, c.liquidation_bonus) = (0, 0, 0);
     assert!(AavePool::new(vec![c]).is_ok());
 }
+
+/// Bad debt in two debt reserves after 10 days of interest (indexes no longer one ray), where
+/// the protocol fee hits the scaled-balance cap. Expected values: the hand steps below, and the
+/// full state from a separate Python re-implementation of the v3.7.0 Solidity (ReserveLogic,
+/// the V2 strategy, GenericLogic, Supply/Borrow/LiquidationLogic) run on the same operations.
+#[test]
+fn multi_reserve_bad_debt_after_interest_with_fee_cap() {
+    let mut p = AavePool::new(vec![weth(), usdc()]).unwrap();
+    let px = prices(3000);
+    p.supply(0, LENDER, USDC_ID, u(100_000 * USDC)).unwrap();
+    p.supply(0, 4, WETH_ID, u(100 * E18)).unwrap();
+    p.supply(0, BORROWER, WETH_ID, u(E18)).unwrap();
+    // $1800 + $600 = $2400, the 80% LTV limit of 1 WETH at $3000.
+    p.borrow(0, BORROWER, USDC_ID, u(1_800 * USDC), &px)
+        .unwrap();
+    p.borrow(0, BORROWER, WETH_ID, u(E18 / 5), &px).unwrap();
+    // WETH usage 0.2 / 101: variable = 4% * usage / 0.8 = 99_009_900_990_099_009_900_990;
+    // USDC usage 0.018: variable = 6% * 0.018 / 0.9 = 0.12%, liquidity = 0.12% * 0.018 * 0.9.
+    assert_eq!(
+        p.reserves()[WETH_ID].data.current_variable_borrow_rate,
+        u(99_009_900_990_099_009_900_990)
+    );
+    assert_eq!(
+        p.reserves()[USDC_ID].data.current_variable_borrow_rate,
+        u(1_200_000_000_000_000_000_000_000)
+    );
+    assert_eq!(
+        p.reserves()[USDC_ID].data.current_liquidity_rate,
+        u(19_440_000_000_000_000_000_000)
+    );
+
+    // 10 days later WETH is at $1700. Collateral $1700.00000821 vs debt $2140.06010229:
+    // HF 0.655 <= 0.95, so the whole USDC debt is liquidatable.
+    let t = 10 * 86_400_000;
+    let crash = prices(1700);
+    let d = p.account_data(t, BORROWER, &crash).unwrap();
+    assert_eq!(d.total_collateral_base, u(170_000_000_821));
+    assert_eq!(d.total_debt_base, u(214_006_010_229));
+    assert_eq!(d.health_factor, u(655_355_429_164_109_020));
+
+    let l = p
+        .liquidate(t, LIQUIDATOR, BORROWER, WETH_ID, USDC_ID, U256::MAX, &crash)
+        .unwrap();
+    // WETH liquidity index = RAY + 176_453_288_893_245_760_220 * 864_000 / YEAR (floored)
+    //   = 1_000_000_004_834_336_682_006_733_156; balance = floor(1e18 * index / RAY) = 1_000_000_004_834_336_682.
+    // Covering 1800.05918 USDC needs ~1.11 WETH: capped at the whole balance;
+    // debt = ceil(floor(1700e8 * balance * 1e6 / (1e8 * 1e18)) / 1.05) = ceil(1_700_000_008 / 1.05) = 1_619_047_627.
+    // fee = ceil(10% * (balance - floor(balance / 1.05))) = 4_761_904_784_925_413; collateral = balance - fee.
+    // Scaled: ceil(collateral / index) = 995_238_095_238_095_238 is burnt, leaving 4_761_904_761_904_762,
+    // but the fee needs ceil(fee / index) = 4_761_904_761_904_763: capped (L421-L427), so the fee
+    // becomes floor(4_761_904_761_904_762 * index / RAY) = 4_761_904_784_925_412, one wei less.
+    assert_eq!(
+        l,
+        Liquidation {
+            debt_repaid: u(1_619_047_627),
+            collateral_received: u(995_238_100_049_411_269),
+            protocol_fee: u(4_761_904_784_925_412),
+            bad_debt: true,
+        }
+    );
+    let b = p.user(BORROWER).unwrap();
+    assert_eq!(b[WETH_ID].scaled_a_token, U256::ZERO);
+    assert!(!b[WETH_ID].collateral);
+    assert_eq!(b[WETH_ID].scaled_debt, U256::ZERO);
+    assert_eq!(b[USDC_ID].scaled_debt, U256::ZERO);
+
+    let weth = &p.reserves()[WETH_ID];
+    assert_eq!(weth.treasury_scaled, u(4_761_904_761_904_762));
+    // _burnBadDebt: the whole WETH debt, ceil(0.2e18 * 1_000_002_712_603_706_228_780_495_008 / RAY).
+    assert_eq!(weth.data.deficit, u(200_000_542_520_741_246));
+    assert_eq!(weth.data.scaled_variable_debt, U256::ZERO);
+    assert_eq!(
+        weth.data.variable_borrow_index,
+        u(1_000_002_712_603_706_228_780_495_008)
+    );
+    assert_eq!(weth.data.accrued_to_treasury, u(54_252_073_862));
+    // 101 - 0.2 lent - collateral received.
+    assert_eq!(
+        weth.data.virtual_underlying_balance,
+        u(99_804_761_899_950_588_731)
+    );
+    assert_eq!(weth.data.current_variable_borrow_rate, U256::ZERO);
+    let usdc = &p.reserves()[USDC_ID].data;
+    // ceil(1800e6 * 1_000_032_877_252_773_796_517_889_963 / RAY) = 1_800_059_180, minus the repaid debt.
+    assert_eq!(usdc.deficit, u(1_800_059_180 - 1_619_047_627));
+    assert_eq!(usdc.scaled_variable_debt, U256::ZERO);
+    assert_eq!(
+        usdc.liquidity_index,
+        u(1_000_000_532_602_739_726_027_397_260)
+    );
+    assert_eq!(usdc.accrued_to_treasury, u(5_917));
+    assert_eq!(usdc.virtual_underlying_balance, u(99_819_047_627));
+}
+
+/// Same-asset (WETH debt, WETH collateral) liquidation after 3 years of interest: the debt and
+/// collateral sides of one reserve move together (Aave syncs the caches, LiquidationLogic
+/// L401-L408). Values by hand; the final rates from the same Python re-implementation.
+#[test]
+fn same_asset_liquidation_after_years() {
+    let mut p = AavePool::new(vec![weth(), usdc()]).unwrap();
+    let px = prices(3000);
+    p.supply(0, BORROWER, WETH_ID, u(10 * E18)).unwrap();
+    p.borrow(0, BORROWER, WETH_ID, u(8 * E18), &px).unwrap();
+    // Usage 0.8, at the kink: variable 4%, liquidity 4% * 0.8 * 0.9 = 2.88%.
+    let t = 3 * YEAR_MS;
+    let d = p.account_data(t, BORROWER, &px).unwrap();
+    // Liquidity index = 1 + 0.0288 * 3 = 1.0864; borrow index: x = 0.12,
+    // 1 + 0.12 + 0.12 * (0.06 + 0.12 * 0.02) = 1.127488 (both exact).
+    // Collateral 10.864 WETH = 32_592e8; debt 9.019904 WETH = 27_059.712e8;
+    // HF = (32_592e8 * 8250).wadDiv(27_059.712e8) / 1e4 = 0.993669112221150025 > 0.95.
+    assert_eq!(d.total_collateral_base, u(32_592 * E8));
+    assert_eq!(d.total_debt_base, u(2_705_971_200_000));
+    assert_eq!(d.health_factor, u(993_669_112_221_150_025));
+
+    let l = p
+        .liquidate(t, LIQUIDATOR, BORROWER, WETH_ID, WETH_ID, U256::MAX, &px)
+        .unwrap();
+    // Close factor 50%: 13_529.856e8 * 1e18 / 3000e8 = 4.509952 WETH. Same price, so the
+    // collateral is 4.509952 * 1.05 = 4.7354496; bonus part 0.2254976, fee 10% = 0.02254976.
+    assert_eq!(
+        l,
+        Liquidation {
+            debt_repaid: u(4_509_952_000_000_000_000),
+            collateral_received: u(4_712_899_840_000_000_000),
+            protocol_fee: u(22_549_760_000_000_000),
+            bad_debt: false,
+        }
+    );
+    let r = &p.reserves()[WETH_ID];
+    assert_eq!(
+        r.data.liquidity_index,
+        u(1_086_400_000_000_000_000_000_000_000)
+    );
+    assert_eq!(
+        r.data.variable_borrow_index,
+        u(1_127_488_000_000_000_000_000_000_000)
+    );
+    // Debt accrued 8 * 0.127488 = 1.019904 WETH; 10% of it scaled at 1.0864, floored.
+    assert_eq!(r.data.accrued_to_treasury, u(93_879_234_167_893_961));
+    // Burnt floor(4.509952 / 1.127488) = exactly 4 scaled: 4 left.
+    assert_eq!(r.data.scaled_variable_debt, u(4 * E18));
+    // 2 + 4.509952 repaid - 4.71289984 received.
+    assert_eq!(
+        r.data.virtual_underlying_balance,
+        u(1_797_052_160_000_000_000)
+    );
+    // ceil(0.02254976e18 / 1.0864).
+    assert_eq!(r.treasury_scaled, u(20_756_406_480_117_821));
+    // 10e18 - ceil(4.71289984e18 / 1.0864); the fee only moves to the treasury.
+    assert_eq!(r.data.scaled_a_token_supply, u(5_661_911_045_655_375_552));
+    // The rates of the second update (collateral side), which sees the debt side's burn and repay:
+    // debt 4.509952, available 2 + 4.509952 - 4.71289984 = 1.79705216.
+    assert_eq!(
+        r.data.current_variable_borrow_rate,
+        u(35_753_520_099_152_748_933_655_373)
+    );
+    assert_eq!(
+        r.data.current_liquidity_rate,
+        u(23_009_655_590_649_352_690_922_155)
+    );
+    let b = p.user(BORROWER).unwrap();
+    assert_eq!(b[WETH_ID].scaled_a_token, u(5_641_154_639_175_257_731));
+    assert!(b[WETH_ID].collateral);
+    assert_eq!(
+        p.health_factor(t, BORROWER, &px),
+        Ok(u(1_121_088_224_441_690_288))
+    );
+}

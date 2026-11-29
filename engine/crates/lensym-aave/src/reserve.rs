@@ -8,8 +8,9 @@
 //! Aave copies the reserve into a `ReserveCache` and writes back; here the struct is mutated
 //! in place, which is equivalent because every `next*` cache field equals the stored value
 //! once written (the scaled debt total is kept in sync with every mint and burn).
-//! shortcut: the SafeCast `toUint128` reverts on indexes, rates, balances and the deficit are
-//! not reproduced; they need values above 2^128 (3.4e38), far beyond any scenario.
+//! shortcut: SafeCast `toUint120` (token balance mints/burns/transfers, in `pool.rs`) and `toUint128`
+//! (indexes, rates, virtual balance, deficit, accruedToTreasury) reverts are not reproduced; they need
+//! values above 2^120 (1.3e36), far beyond any scenario.
 
 use lensym_math::U256;
 use lensym_math::math_utils::{calculate_compounded_interest, calculate_linear_interest};
