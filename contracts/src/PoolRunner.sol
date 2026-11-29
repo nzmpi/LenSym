@@ -281,29 +281,20 @@ abstract contract PoolRunner is Test, DefaultMarketInput {
         if (err.length == 0) return "EmptyRevert";
         if (keccak256(err) == keccak256(abi.encodeWithSignature("Panic(uint256)", 0x11))) return "Panic(0x11)";
         if (keccak256(err) == keccak256(abi.encodeWithSignature("Panic(uint256)", 0x12))) return "Panic(0x12)";
-        string[22] memory names = [
+        // Exactly the Pool errors in lensym-aave's `Error` enum.
+        string[12] memory names = [
             "InvalidAmount",
-            "ReserveInactive",
-            "ReserveFrozen",
-            "ReservePaused",
-            "BorrowingNotEnabled",
+            "InvalidBurnAmount",
             "NotEnoughAvailableUserBalance",
+            "NoDebtOfSelectedType",
+            "LtvValidationFailed",
             "HealthFactorLowerThanLiquidationThreshold",
             "CollateralCannotCoverNewBorrow",
-            "NoDebtOfSelectedType",
-            "NoExplicitAmountToRepayOnBehalf",
-            "UnderlyingBalanceZero",
+            "SelfLiquidation",
             "HealthFactorNotBelowThreshold",
             "CollateralCannotBeLiquidated",
             "SpecifiedCurrencyNotBorrowedByUser",
-            "LtvValidationFailed",
-            "UserHasAssetWithZeroLtv",
-            "InvalidMintAmount",
-            "InvalidBurnAmount",
-            "MustNotLeaveDust",
-            "SelfLiquidation",
-            "BorrowCapExceeded",
-            "SupplyCapExceeded"
+            "MustNotLeaveDust"
         ];
         if (err.length == 4) {
             for (uint256 i; i < names.length; i++) {

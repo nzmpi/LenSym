@@ -56,11 +56,11 @@ contract GeneratePoolVectors is PoolRunner {
 
         _begin("close_factor_collateral_below_base_threshold");
         _liquidity(T0);
-        _s(T0, "supply", BORROWER, WETH, 0.75e18);
-        _s(T0, "supply", BORROWER, WBTC, 0.4e8);
-        _s(T0, "borrow", BORROWER, USDX, 10_000e6);
-        _s(T0 + DAY, "setPrice", WBTC, 25_000e8);
-        _liq(T0 + DAY, WETH, USDX, MAX); // WETH collateral < $2000: no 50% cap, limited by collateral
+        _s(T0, "supply", BORROWER, WETH, 0.95e18);
+        _s(T0, "supply", BORROWER, WBTC, 0.07e8);
+        _s(T0, "borrow", BORROWER, USDX, 3000e6);
+        _s(T0 + DAY, "setPrice", WBTC, 21_500e8);
+        _liq(T0 + DAY, WETH, USDX, MAX); // WETH collateral < $2000: no 50% cap (would be 1500 USDX), limited by collateral
         _end();
 
         _begin("close_factor_reserve_debt_below_half_of_total");
@@ -125,8 +125,8 @@ contract GeneratePoolVectors is PoolRunner {
         _s(T0 + 365 * DAY, "repay", BORROWER, USDX, 1);
         _s(T0 + 365 * DAY + 1, "repay", BORROWER, USDX, 3333_333_333);
         _s(T0 + 400 * DAY, "borrow", BORROWER, USDX, 1);
-        _s(T0 + 400 * DAY, "supply", BORROWER, WETH, 7);
-        _s(T0 + 455 * DAY, "withdraw", BORROWER, WETH, 1);
+        _s(T0 + 400 * DAY, "supply", LP, USDX, 7); // at a ~1.5 ray index: floor-rounded mint
+        _s(T0 + 455 * DAY, "withdraw", LP, USDX, 1); // ceil-rounded burn (a floor would burn 0)
         _s(T0 + 455 * DAY, "supply", LP, USDX, 777_777);
         _s(T0 + 500 * DAY, "repay", BORROWER, USDX, MAX);
         _s(T0 + 500 * DAY, "withdraw", BORROWER, WETH, MAX);

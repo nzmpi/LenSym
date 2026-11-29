@@ -190,8 +190,12 @@ Interest accrues lazily, as in Aave, when a step touches a reserve.
 
 `reverts` is `true` when the Pool call reverted. `outputs` is then `[]` and `error` holds the
 Aave error name, e.g. `MustNotLeaveDust`, `HealthFactorNotBelowThreshold`, `InvalidBurnAmount`.
-The generator accepts only Pool errors from `Errors.sol` that the model can hit, `Panic(0x11)`,
-`Panic(0x12)` and `EmptyRevert`; anything else aborts it. The liquidation outputs come from the
+The generator accepts only the 12 Pool errors from `Errors.sol` that the lensym-aave `Error` enum
+has (`InvalidAmount`, `InvalidBurnAmount`, `NotEnoughAvailableUserBalance`, `NoDebtOfSelectedType`,
+`LtvValidationFailed`, `HealthFactorLowerThanLiquidationThreshold`,
+`CollateralCannotCoverNewBorrow`, `SelfLiquidation`, `HealthFactorNotBelowThreshold`,
+`CollateralCannotBeLiquidated`, `SpecifiedCurrencyNotBorrowedByUser`, `MustNotLeaveDust`),
+`Panic(0x11)`, `Panic(0x12)` and `EmptyRevert`; anything else aborts it. The liquidation outputs come from the
 `LiquidationCall` event and from the collateral aToken `Transfer` from the borrower to the
 treasury.
 
