@@ -10,8 +10,6 @@ on:
 permissions:
   contents: read
 
-# hashFiles() is not available in job-level `if:`, so jobs whose part may still be
-# absent (contracts) check out and guard their steps on a "part exists" output.
 jobs:
   rust:
     runs-on: ubuntu-latest
@@ -31,17 +29,19 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - id: part
-        run: echo "exists=${{ hashFiles('contracts/foundry.toml') != '' }}" >> "$GITHUB_OUTPUT"
-      - if: steps.part.outputs.exists == 'true'
-        uses: foundry-rs/foundry-toolchain@v1
+      - uses: foundry-rs/foundry-toolchain@v1
         with:
           version: v1.5.1
-      - if: steps.part.outputs.exists == 'true'
-        working-directory: contracts
+      - working-directory: contracts
         run: |
           forge fmt --check
+          forge build
           forge test
+          forge script script/GenerateVectors.s.sol
+      # Committed vectors must match a fresh run; -N makes new untracked files show in the diff.
+      - run: |
+          git add -N contracts/vectors
+          git diff --exit-code contracts/vectors
 
   node:
     runs-on: ubuntu-latest

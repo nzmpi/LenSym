@@ -1,0 +1,23 @@
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+libs = ["lib"]
+# Match aave-v3-origin v3.7.0's own compiler settings.
+solc = "0.8.27"
+evm_version = "shanghai"
+optimizer = true
+optimizer_runs = 200
+remappings = [
+  "aave-v3-origin/=lib/aave-v3-origin/src/contracts/",
+  "forge-std/=lib/aave-v3-origin/lib/forge-std/src/",
+  "openzeppelin-contracts/=lib/aave-v3-origin/lib/solidity-utils/lib/openzeppelin-contracts-upgradeable/lib/openzeppelin-contracts/",
+  "solidity-utils/=lib/aave-v3-origin/lib/solidity-utils/src/",
+]
+fs_permissions = [{ access = "read-write", path = "./vectors" }]
+# The generator queues ~10k cases in storage, far above the default 2^30 script gas limit.
+gas_limit = "18446744073709551615"
+
+[lint]
+# Gas is irrelevant in the harness, and the generator writes files by design.
+exclude_lints = ["asm-keccak256", "unsafe-cheatcode"]
