@@ -18,7 +18,7 @@ contract GeneratePoolVectors is PoolRunner {
     uint256 private constant USDX = 0;
     uint256 private constant WBTC = 1;
     uint256 private constant WETH = 2;
-    uint256 private constant SCENARIOS = 15;
+    uint256 private constant SCENARIOS = 20;
 
     string private name;
     uint256[][] private cfg;
@@ -181,6 +181,56 @@ contract GeneratePoolVectors is PoolRunner {
         _liq(T0 + DAY, WBTC, USDX, MAX); // no WBTC collateral
         _liq(T0 + DAY, WETH, WBTC, MAX); // no WBTC debt
         _s(T0 + DAY, "repay", BORROWER, USDX, MAX);
+        _end();
+
+        // ---- exact boundaries. All steps run at T0, so indexes stay 1 ray and every amount is exact.
+
+        _begin("close_factor_hf_exactly_095");
+        for (uint256 r; r < 3; r++) {
+            _set(r, 8, 100); // 1% base rate: the T0 rate sync gives every reserve a non-zero borrow rate
+        }
+        _liquidity(T0);
+        _s(T0, "supply", BORROWER, WETH, 4.75e18);
+        _s(T0, "setPrice", WETH, 2200e8);
+        _s(T0, "borrow", BORROWER, USDX, 8600e6);
+        _s(T0, "setPrice", WETH, 2000e8); // $9500 * 86% / $8600: HF == 0.95e18
+        _liq(T0, WETH, USDX, MAX); // HF <= 0.95: whole reserve debt, no 50% cap
+        _end();
+
+        _begin("close_factor_collateral_exactly_2000");
+        _set(WBTC, 1, 30_000e8);
+        _liquidity(T0);
+        _s(T0, "supply", BORROWER, WETH, 1e18);
+        _s(T0, "supply", BORROWER, WBTC, 0.1e8);
+        _s(T0, "borrow", BORROWER, USDX, 3500e6);
+        _s(T0, "setPrice", WBTC, 20_000e8); // WETH collateral exactly $2000, HF 0.98
+        _liq(T0, WETH, USDX, MAX); // collateral >= $2000: capped at 1750 USDX, which leaves < $1000 WETH: MustNotLeaveDust (uncapped: all WETH seized, exempt)
+        _end();
+
+        _begin("close_factor_reserve_debt_exactly_half");
+        _set(WBTC, 1, 30_000e8);
+        _liquidity(T0);
+        _s(T0, "supply", BORROWER, WBTC, 0.17e8);
+        _s(T0, "borrow", BORROWER, WETH, 1_000_000_000_499_999_999); // debt base ceil($2000.000001)
+        _s(T0, "borrow", BORROWER, USDX, 2000_000_001); // debt base $2000.000001
+        _s(T0, "setPrice", WBTC, 27_000e8); // HF 0.987
+        _liq(T0, WBTC, WETH, MAX); // reserve debt == 50% of total: whole reserve debt (the cap would be 1 wei more)
+        _end();
+
+        _begin("close_factor_debt_base_ceil_at_2000");
+        _set(WBTC, 1, 30_000e8);
+        _liquidity(T0);
+        _s(T0, "supply", BORROWER, WBTC, 0.085e8);
+        _s(T0, "borrow", BORROWER, WETH, 1e18 - 1); // debt base: ceil = $2000, floor = $1999.99999999
+        _s(T0, "setPrice", WBTC, 27_000e8); // HF 0.987
+        _liq(T0, WBTC, WETH, MAX); // ceil-rounded debt >= $2000: capped at 0.5 WETH
+        _end();
+
+        _begin("borrow_ltv_cover_ceil_rounding");
+        _liquidity(T0);
+        _s(T0, "supply", BORROWER, WETH, 5e18 + 5e6); // collateral base 1000000000001
+        _s(T0, "borrow", BORROWER, WETH, 4.125e18 + 5e6); // percentDivCeil(825000000001, 8250) = 1000000000002: reverts
+        _s(T0, "borrow", BORROWER, WETH, 4.125e18); // 1 base unit inside the LTV: passes
         _end();
 
         require(written == SCENARIOS, "GeneratePoolVectors: update SCENARIOS");
