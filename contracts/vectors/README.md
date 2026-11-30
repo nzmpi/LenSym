@@ -233,6 +233,6 @@ After every step, including reverted ones, the Pool state is recorded:
 | `close_factor_collateral_exactly_2000` | reserve collateral exactly $2000 (threshold inclusive): 50% cap applies, which leaves dust: `MustNotLeaveDust` |
 | `close_factor_reserve_debt_exactly_half` | reserve debt base exactly 50% of total debt (cap only when strictly above): whole reserve debt |
 | `close_factor_debt_base_ceil_at_2000` | reserve debt base reaches $2000 only through `mulDivCeil` rounding: 50% cap applies |
-| `borrow_ltv_cover_ceil_rounding` | `percentDivCeil` in the borrow collateral check: 1 base unit short reverts `CollateralCannotCoverNewBorrow`, exactly at the LTV passes |
+| `borrow_ltv_cover_ceil_rounding` | `percentDivCeil` in the borrow collateral check: 1 base unit short reverts `CollateralCannotCoverNewBorrow`, 1 base unit inside the LTV passes |
 
 All steps of the last five scenarios run at T0, so indexes stay at 1 ray and every boundary is exact.

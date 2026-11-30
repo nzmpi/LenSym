@@ -230,7 +230,7 @@ contract GeneratePoolVectors is PoolRunner {
         _liquidity(T0);
         _s(T0, "supply", BORROWER, WETH, 5e18 + 5e6); // collateral base 1000000000001
         _s(T0, "borrow", BORROWER, WETH, 4.125e18 + 5e6); // percentDivCeil(825000000001, 8250) = 1000000000002: reverts
-        _s(T0, "borrow", BORROWER, WETH, 4.125e18); // exactly at the LTV: passes
+        _s(T0, "borrow", BORROWER, WETH, 4.125e18); // 1 base unit inside the LTV: passes
         _end();
 
         require(written == SCENARIOS, "GeneratePoolVectors: update SCENARIOS");
