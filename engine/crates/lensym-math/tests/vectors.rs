@@ -22,7 +22,7 @@ const REPLAYED: &[&str] = &[
     "liquidation.json",
 ];
 /// Committed vector files with no Rust replay yet. A file moves to `REPLAYED` with its test.
-const NOT_YET_REPLAYED: &[&str] = &[];
+const NOT_YET_REPLAYED: &[&str] = &["pool_scenarios.json"];
 
 /// Every `contracts/vectors/*.json` must be listed, so a new file can't go unchecked silently.
 #[test]

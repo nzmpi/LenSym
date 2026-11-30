@@ -38,6 +38,7 @@ jobs:
           forge build
           forge test
           forge script script/GenerateVectors.s.sol
+          forge script script/GeneratePoolVectors.s.sol
       # Committed vectors must match a fresh run; -N makes new untracked files show in the diff.
       - run: |
           git add -N contracts/vectors
