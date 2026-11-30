@@ -229,3 +229,10 @@ After every step, including reverted ones, the Pool state is recorded:
 | `protocol_fee_cap_full_seizure` | ceil-rounded scaled fee exceeds the remaining balance: fee capped (1 wei lower) |
 | `partial_cover_custom_bonus_and_fee` | explicit `debtToCover`, 8% bonus with no fee, 100% fee on another reserve |
 | `validation_reverts` | `InvalidAmount`, `LtvValidationFailed`, `NoDebtOfSelectedType`, `CollateralCannotCoverNewBorrow`, `NotEnoughAvailableUserBalance`, `HealthFactorLowerThanLiquidationThreshold`, `HealthFactorNotBelowThreshold`, `SelfLiquidation`, `CollateralCannotBeLiquidated`, `SpecifiedCurrencyNotBorrowedByUser` |
+| `close_factor_hf_exactly_095` | HF exactly 0.95e18 (`CLOSE_FACTOR_HF_THRESHOLD` is exclusive): whole reserve debt. All reserves have a 1% base rate, so the T0 rate sync is visible |
+| `close_factor_collateral_exactly_2000` | reserve collateral exactly $2000 (threshold inclusive): 50% cap applies, which leaves dust: `MustNotLeaveDust` |
+| `close_factor_reserve_debt_exactly_half` | reserve debt base exactly 50% of total debt (cap only when strictly above): whole reserve debt |
+| `close_factor_debt_base_ceil_at_2000` | reserve debt base reaches $2000 only through `mulDivCeil` rounding: 50% cap applies |
+| `borrow_ltv_cover_ceil_rounding` | `percentDivCeil` in the borrow collateral check: 1 base unit short reverts `CollateralCannotCoverNewBorrow`, exactly at the LTV passes |
+
+All steps of the last five scenarios run at T0, so indexes stay at 1 ray and every boundary is exact.

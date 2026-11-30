@@ -211,6 +211,6 @@ fn pool_scenarios() {
             }
         }
     }
-    // The generator's 15 scenarios and 133 steps: a truncated or partly read file fails here.
-    assert_eq!((scenarios.len(), steps_run), (15, 133));
+    // The generator's 20 scenarios and 170 steps: a truncated or partly read file fails here.
+    assert_eq!((scenarios.len(), steps_run), (20, 170));
 }
