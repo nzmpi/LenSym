@@ -27,6 +27,15 @@ const MS_PER_YEAR: f64 = 365.0 * 86_400_000.0;
 /// expected jump count, so an untrusted scenario must not set it unbounded.
 pub const MAX_JUMP_INTENSITY_PER_YEAR: f64 = 1e6;
 
+/// Highest accepted expected jump count per tick (`intensity * tick / year`). Shocks only
+/// shorten steps, so this bounds the jump loop of every step.
+pub const MAX_JUMPS_PER_STEP: f64 = 1e4;
+
+/// Highest accepted `|drift|`, `volatility`, `|jumps.mean|` and `jumps.stddev`. With
+/// these bounded, every step adds a finite amount to the log return, so it never
+/// becomes NaN.
+pub const MAX_PARAM: f64 = 1e100;
+
 /// An invalid price-process parameter in the scenario.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParamError {
@@ -88,8 +97,8 @@ impl PricePath {
         let Some(gbm) = &process.gbm else {
             return err("gbm", "is required");
         };
-        let drift = parse_wad(&gbm.drift, true, "gbm.drift")?;
-        let volatility = parse_wad(&gbm.volatility, false, "gbm.volatility")?;
+        let drift = parse_param(&gbm.drift, true, "gbm.drift")?;
+        let volatility = parse_param(&gbm.volatility, false, "gbm.volatility")?;
         let jumps = match &process.jumps {
             None => None,
             Some(j) => {
@@ -97,8 +106,11 @@ impl PricePath {
                 if intensity > MAX_JUMP_INTENSITY_PER_YEAR {
                     return err("jumps.intensity", "exceeds MAX_JUMP_INTENSITY_PER_YEAR");
                 }
-                let mean = parse_wad(&j.mean, true, "jumps.mean")?;
-                let stddev = parse_wad(&j.stddev, false, "jumps.stddev")?;
+                if intensity * process.tick_interval_ms as f64 / MS_PER_YEAR > MAX_JUMPS_PER_STEP {
+                    return err("jumps.intensity", "exceeds MAX_JUMPS_PER_STEP per tick");
+                }
+                let mean = parse_param(&j.mean, true, "jumps.mean")?;
+                let stddev = parse_param(&j.stddev, false, "jumps.stddev")?;
                 (intensity > 0.0).then_some(Jumps {
                     intensity,
                     mean,
@@ -181,7 +193,8 @@ impl PricePath {
         if self.x == 0.0 {
             return self.initial;
         }
-        // Inputs are finite and bounded, so this is never NaN; it may be 0 or +inf.
+        // `x` stays finite (see MAX_PARAM) and `initial_f` is finite and > 0, so `p` is
+        // never NaN; it may be 0 or +inf.
         let p = self.initial_f * libm::exp(self.x);
         U256::try_from(p).unwrap_or(U256::MAX).max(U256::ONE)
     }
@@ -217,6 +230,15 @@ fn parse_u256(s: &str, field: &'static str) -> Result<U256, ParamError> {
         return err(field, "must be a base-10 integer string");
     }
     U256::from_str_radix(s, 10).or(err(field, "exceeds uint256"))
+}
+
+/// [`parse_wad`] with `|value| <= MAX_PARAM`.
+fn parse_param(s: &str, signed: bool, field: &'static str) -> Result<f64, ParamError> {
+    let v = parse_wad(s, signed, field)?;
+    if v.abs() > MAX_PARAM {
+        return err(field, "exceeds MAX_PARAM (1e100)");
+    }
+    Ok(v)
 }
 
 /// A wad string as an f64 (1e18 -> 1.0), correctly rounded.

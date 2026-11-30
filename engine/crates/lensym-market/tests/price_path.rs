@@ -1,5 +1,5 @@
 use lensym_engine::path_rng;
-use lensym_market::price::{MAX_JUMP_INTENSITY_PER_YEAR, PricePath};
+use lensym_market::price::{MAX_JUMP_INTENSITY_PER_YEAR, MAX_JUMPS_PER_STEP, PricePath};
 use lensym_proto::v1::{Gbm, Jumps, PriceProcess, PriceShock, Scenario};
 use ruint::aliases::U256;
 
@@ -196,14 +196,19 @@ fn prices_saturate_instead_of_reaching_zero_or_overflowing() {
     assert_eq!(points(&p, "1", 1, 0, 1)[0].1, U256::ONE);
     p.shocks[0].multiplier = format!("1{}", "0".repeat(58)); // 1e40 as wad
     assert_eq!(points(&p, &U256::MAX.to_string(), 1, 0, 1)[0].1, U256::MAX);
-    // Maximal volatility stays in range too.
-    let max_wad = U256::MAX.to_string();
-    let mut wild = process(1, 0.0, 0.0);
-    wild.gbm.as_mut().unwrap().volatility = max_wad.clone();
-    wild.gbm.as_mut().unwrap().drift = format!("-{max_wad}");
-    for (_, price) in points(&wild, P0, 1, 0, 100) {
-        assert!(price >= U256::ONE);
-    }
+    // Largest accepted parameters over 10-year ticks: the -volatility^2/2 term dominates,
+    // so every later price floors at 1 wei. A NaN log return would show as U256::MAX.
+    let max_param = format!("1{}", "0".repeat(118)); // 1e100 as wad
+    let mut wild = process(10 * 365 * DAY_MS, 0.0, 0.0);
+    let gbm = wild.gbm.as_mut().unwrap();
+    gbm.volatility = max_param.clone();
+    gbm.drift = max_param.clone();
+    wild.jumps = jumps(0.1, 0.0, 0.0);
+    let j = wild.jumps.as_mut().unwrap();
+    j.mean = max_param.clone();
+    j.stddev = max_param;
+    let pts = points(&wild, P0, 1, 0, 50);
+    assert!(pts[1..].iter().all(|p| p.1 == U256::ONE), "{pts:?}");
 }
 
 #[test]
@@ -243,6 +248,29 @@ fn rejects_invalid_params() {
     p.jumps = jumps(1.0, 0.0, 0.0);
     p.jumps.as_mut().unwrap().stddev = "-5".into();
     reject(&p, P0, "jumps.stddev");
+
+    // Each just over MAX_PARAM (1e100), as a wad string.
+    let over = format!("2{}", "0".repeat(118));
+    let mut p = ok.clone();
+    p.gbm.as_mut().unwrap().drift = format!("-{over}");
+    reject(&p, P0, "gbm.drift");
+    let mut p = ok.clone();
+    p.gbm.as_mut().unwrap().volatility = over.clone();
+    reject(&p, P0, "gbm.volatility");
+    let mut p = ok.clone();
+    p.jumps = jumps(1.0, 0.0, 0.0);
+    p.jumps.as_mut().unwrap().mean = format!("-{over}");
+    reject(&p, P0, "jumps.mean");
+    p.jumps = jumps(1.0, 0.0, 0.0);
+    p.jumps.as_mut().unwrap().stddev = over;
+    reject(&p, P0, "jumps.stddev");
+
+    // Allowed intensity, but a tick long enough to expect twice MAX_JUMPS_PER_STEP.
+    let mut p = ok.clone();
+    p.jumps = jumps(MAX_JUMP_INTENSITY_PER_YEAR, 0.0, 0.0);
+    p.tick_interval_ms =
+        (2.0 * MAX_JUMPS_PER_STEP / MAX_JUMP_INTENSITY_PER_YEAR * 365.0 * DAY_MS as f64) as u64;
+    reject(&p, P0, "jumps.intensity");
 
     let mut p = ok.clone();
     p.shocks = vec![shock(0, 0.0)];
