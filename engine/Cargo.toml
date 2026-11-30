@@ -2,6 +2,7 @@
 members = [
     "crates/lensym-aave",
     "crates/lensym-engine",
+    "crates/lensym-market",
     "crates/lensym-math",
     "crates/lensym-proto",
 ]
