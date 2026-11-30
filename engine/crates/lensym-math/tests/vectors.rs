@@ -12,17 +12,18 @@ use lensym_math::percentage::*;
 use lensym_math::wad_ray::*;
 use serde_json::Value;
 
-/// Vector files replayed by a Rust test: the first three here, the rest in
-/// `lensym-aave/tests/vectors.rs`.
+/// Vector files replayed by a Rust test: the first three here, the next two in
+/// `lensym-aave/tests/vectors.rs`, `pool_scenarios.json` in `lensym-aave/tests/pool_scenarios.rs`.
 const REPLAYED: &[&str] = &[
     "wad_ray_math.json",
     "percentage_math.json",
     "math_utils.json",
     "interest_rate_strategy.json",
     "liquidation.json",
+    "pool_scenarios.json",
 ];
 /// Committed vector files with no Rust replay yet. A file moves to `REPLAYED` with its test.
-const NOT_YET_REPLAYED: &[&str] = &["pool_scenarios.json"];
+const NOT_YET_REPLAYED: &[&str] = &[];
 
 /// Every `contracts/vectors/*.json` must be listed, so a new file can't go unchecked silently.
 #[test]
