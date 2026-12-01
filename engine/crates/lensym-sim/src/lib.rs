@@ -9,20 +9,28 @@
 //! - Positions are opened at t = 0, before any event, at the initial prices; after that
 //!   their accounts are passive.
 //! - Withdrawals are all or nothing, as in Aave; each one's outcome is kept in the state.
+//! - Liquidators: see [`liquidators`].
 //!
 //! [`Model::apply`] has no RNG, so a price step carries a seed drawn in [`Model::react`]
 //! and builds its own RNG from it: every random outcome is in the event log.
+
+use std::collections::BTreeSet;
 
 use lensym_aave::rates::InterestRateData;
 use lensym_aave::{AavePool, AccountId, Error as PoolError, Protocol, ReserveConfig, U256};
 use lensym_engine::{Ctx, EventLog, Model, Rng, run_path};
 use lensym_market::bridge::Bridge;
+use lensym_market::liquidity::Depth;
 use lensym_market::oracle::{OnChainPrice, OracleFeed, Published};
 use lensym_market::price::{ParamError, PricePath, parse_u256};
 use lensym_proto::v1::Scenario;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
 use sha2::{Digest, Sha256};
+
+pub mod liquidators;
+
+use liquidators::Liquidator;
 
 /// Wad USD to Aave's 8-decimal base currency.
 const WAD_PER_BASE: u64 = 10_000_000_000;
@@ -58,7 +66,7 @@ fn invalid(field: &'static str, reason: impl ToString) -> ScenarioError {
 /// An event of a path. Its prost encoding is the event-log format.
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct Event {
-    #[prost(oneof = "Kind", tags = "1, 2, 3, 4")]
+    #[prost(oneof = "Kind", tags = "1, 2, 3, 4, 5, 6, 7")]
     pub kind: Option<Kind>,
 }
 
@@ -73,6 +81,13 @@ pub enum Kind {
     OracleArrival(OracleArrival),
     #[prost(message, tag = "4")]
     Withdraw(Withdraw),
+    #[prost(message, tag = "5")]
+    LiquidationAttempt(LiquidationAttempt),
+    /// A liquidator's `bridged_capital` leaving over the bridge (t = 0).
+    #[prost(message, tag = "6")]
+    SendCapital(SendCapital),
+    #[prost(message, tag = "7")]
+    CapitalArrival(CapitalArrival),
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -110,6 +125,27 @@ pub struct Withdraw {
     pub index: u32,
 }
 
+/// `liquidator` (index in `Scenario.liquidators`) tries to liquidate `borrower`.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct LiquidationAttempt {
+    #[prost(uint32, tag = "1")]
+    pub liquidator: u32,
+    #[prost(uint32, tag = "2")]
+    pub borrower: u32,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct SendCapital {
+    #[prost(uint32, tag = "1")]
+    pub liquidator: u32,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct CapitalArrival {
+    #[prost(uint32, tag = "1")]
+    pub liquidator: u32,
+}
+
 fn event(kind: Kind) -> Event {
     Event { kind: Some(kind) }
 }
@@ -119,6 +155,7 @@ struct Asset {
     feed: OracleFeed,
     chain: OnChainPrice,
     via_bridge: bool,
+    depth: Depth,
     /// Wad USD.
     true_price: U256,
 }
@@ -142,8 +179,14 @@ pub struct World {
     /// Position accounts, in scenario order; the index is the [`AccountId`].
     accounts: Vec<String>,
     withdrawals: Vec<Withdrawal>,
+    /// In scenario order; liquidator `i` is [`AccountId`] `accounts.len() + i`.
+    liquidators: Vec<Liquidator>,
+    /// Scheduled `(liquidator, borrower)` attempts: at most one per pair.
+    pending: BTreeSet<(u32, u32)>,
     /// Oracle updates published by the event being processed, for `react` to deliver.
     published: Vec<(usize, Published)>,
+    /// Liquidation attempts the event being processed opened, for `react` to schedule.
+    attempts: Vec<(u64, LiquidationAttempt)>,
 }
 
 impl World {
@@ -175,6 +218,7 @@ impl World {
                 true_price: chain.price(),
                 chain,
                 via_bridge: oracle.via_bridge,
+                depth: Depth::new(a.liquidity.as_ref())?,
             });
         }
         let pool = AavePool::new(configs).map_err(|e| invalid("assets.reserve", e))?;
@@ -194,13 +238,24 @@ impl World {
             bridge,
             accounts,
             withdrawals: Vec::new(),
+            liquidators: Vec::new(),
+            pending: BTreeSet::new(),
             published: Vec::new(),
+            attempts: Vec::new(),
         };
         world.open_positions(scenario)?;
+        for l in &scenario.liquidators {
+            if world.account(&l.name).is_some() {
+                return Err(invalid("liquidators.name", "duplicate account"));
+            }
+            let liquidator = Liquidator::new(scenario, l)?;
+            world.liquidators.push(liquidator);
+        }
 
         for w in &scenario.withdrawals {
             let account = world
                 .account(&w.account)
+                .filter(|&a| (a as usize) < world.accounts.len())
                 .ok_or(invalid("withdrawals.account", "not a position account"))?;
             let reserve = asset_id(scenario, &w.asset, "withdrawals.asset")?;
             let amount = parse_u256(&w.amount, "withdrawals.amount")?;
@@ -223,6 +278,12 @@ impl World {
             initial.push((0, event(Kind::PriceStep(PriceStep { asset, seed: 0 }))));
             if let Some(t) = a.feed.heartbeat_due() {
                 initial.push((t, event(Kind::Heartbeat(Heartbeat { asset }))));
+            }
+        }
+        for (i, l) in world.liquidators.iter().enumerate() {
+            if l.bridged.iter().any(|x| !x.is_zero()) {
+                let liquidator = i as u32;
+                initial.push((0, event(Kind::SendCapital(SendCapital { liquidator }))));
             }
         }
         for (index, w) in world.withdrawals.iter().enumerate() {
@@ -261,12 +322,19 @@ impl World {
         &self.pool
     }
 
-    /// The [`AccountId`] of a position account.
+    /// The [`AccountId`] of a position account or a liquidator.
     pub fn account(&self, name: &str) -> Option<AccountId> {
+        let liquidators = self.liquidators.iter().map(|l| &l.name);
         self.accounts
             .iter()
+            .chain(liquidators)
             .position(|a| a == name)
             .map(|i| i as AccountId)
+    }
+
+    /// The liquidators, in scenario order.
+    pub fn liquidators(&self) -> &[Liquidator] {
+        &self.liquidators
     }
 
     pub fn withdrawals(&self) -> &[Withdrawal] {
@@ -339,6 +407,7 @@ impl Model for World {
 
     fn apply(&mut self, now: u64, e: &Event) {
         self.published.clear();
+        self.attempts.clear();
         match e.kind.as_ref().expect("events always have a kind") {
             Kind::PriceStep(s) => {
                 let i = s.asset as usize;
@@ -369,20 +438,35 @@ impl Model for World {
                     published_at: o.published_at,
                     price: U256::try_from_be_slice(&o.price).expect("32-byte price"),
                 };
-                self.assets[o.asset as usize].chain.arrive(now, update);
+                if self.assets[o.asset as usize].chain.arrive(now, update) {
+                    self.scan(now);
+                }
             }
             Kind::Withdraw(w) => {
                 let prices = self.pool_prices();
                 let w = &mut self.withdrawals[w.index as usize];
-                w.outcome = Some(
-                    self.pool
-                        .withdraw(now, w.account, w.reserve, w.amount, &prices),
-                );
+                let outcome = self
+                    .pool
+                    .withdraw(now, w.account, w.reserve, w.amount, &prices);
+                w.outcome = Some(outcome);
+                if outcome.is_ok() {
+                    self.scan(now);
+                }
+            }
+            Kind::LiquidationAttempt(a) => {
+                if self.attempt(now, a) {
+                    self.scan(now);
+                }
+            }
+            Kind::SendCapital(_) => {}
+            Kind::CapitalArrival(c) => {
+                self.liquidators[c.liquidator as usize].credit_bridged();
+                self.scan(now);
             }
         }
     }
 
-    fn react(&self, _now: u64, e: &Event, ctx: &mut Ctx<'_, Event>) {
+    fn react(&self, now: u64, e: &Event, ctx: &mut Ctx<'_, Event>) {
         if let Some(Kind::PriceStep(s)) = &e.kind
             && let Some(t) = self.assets[s.asset as usize].path.next_time()
         {
@@ -414,6 +498,22 @@ impl Model for World {
                 price: u.price.to_be_bytes::<32>().to_vec(),
             };
             ctx.schedule(at, event(Kind::OracleArrival(arrival)));
+        }
+        for (at, a) in &self.attempts {
+            ctx.schedule(*at, event(Kind::LiquidationAttempt(a.clone())));
+        }
+        if let Some(Kind::SendCapital(c)) = &e.kind {
+            let bridge = self
+                .bridge
+                .as_ref()
+                .expect("validated: bridged_capital has a bridge");
+            if let Some(at) = bridge.send(now, ctx.rng()) {
+                let liquidator = c.liquidator;
+                ctx.schedule(
+                    at,
+                    event(Kind::CapitalArrival(CapitalArrival { liquidator })),
+                );
+            }
         }
     }
 
@@ -468,6 +568,15 @@ impl Model for World {
                 // Error discriminants are stable within one engine build.
                 Some(Err(e)) => put(U256::from(2 + e as u64)),
             }
+        }
+        for l in &self.liquidators {
+            l.wallet.iter().copied().for_each(&mut put);
+            put(l.pnl_usd);
+            put(U256::from(l.liquidations));
+        }
+        for &(l, b) in &self.pending {
+            put(U256::from(l));
+            put(U256::from(b));
         }
         h.finalize().into()
     }
