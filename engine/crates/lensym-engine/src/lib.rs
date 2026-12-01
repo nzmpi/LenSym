@@ -9,6 +9,7 @@
 mod log;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rand_chacha::rand_core::SeedableRng;
 use sha2::{Digest, Sha256};
@@ -95,14 +96,16 @@ pub fn path_rng(master_seed: u64, path: u32) -> ChaCha8Rng {
 }
 
 /// Runs one path until the queue is empty or the next event is after `horizon_ms`.
-/// Returns the final model and the path's event log.
+/// Returns the final model and the path's event log, or `None` if `cancel` was set
+/// before the path finished (checked before each event).
 pub fn run_path<M: Model>(
     mut model: M,
     initial: impl IntoIterator<Item = (u64, M::Event)>,
     horizon_ms: u64,
     master_seed: u64,
     path: u32,
-) -> (M, EventLog<M::Event>) {
+    cancel: &AtomicBool,
+) -> Option<(M, EventLog<M::Event>)> {
     let mut rng = path_rng(master_seed, path);
     let mut queue = Queue::new();
     for (at, event) in initial {
@@ -110,6 +113,9 @@ pub fn run_path<M: Model>(
     }
     let mut log = EventLog::default();
     while let Some((now, event)) = queue.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         if now > horizon_ms {
             break;
         }
@@ -122,7 +128,7 @@ pub fn run_path<M: Model>(
         model.react(now, &event, &mut ctx);
         log.append(now, event);
     }
-    (model, log)
+    Some((model, log))
 }
 
 /// Rebuilds a path's final state from its log, without RNG or queue.

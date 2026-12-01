@@ -16,6 +16,7 @@
 //! and builds its own RNG from it: every random outcome is in the event log.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::AtomicBool;
 
 use lensym_aave::rates::InterestRateData;
 use lensym_aave::{AavePool, AccountId, Error as PoolError, Protocol, ReserveConfig, U256};
@@ -653,11 +654,14 @@ pub fn run(
     path: u32,
 ) -> Result<(World, EventLog<Event>), ScenarioError> {
     let (world, initial) = World::new(scenario)?;
+    let never = AtomicBool::new(false);
     Ok(run_path(
         world,
         initial,
         scenario.horizon_ms,
         master_seed,
         path,
-    ))
+        &never,
+    )
+    .unwrap())
 }

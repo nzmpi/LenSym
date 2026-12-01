@@ -77,6 +77,22 @@ message RunSummary {
   string result_hash = 2;
   // Rows the sink wrote for this run, so the API can cross-check the store.
   uint64 rows_written = 3;
+  // Quantiles across paths of per-path end-of-path metrics, in a fixed order:
+  // deficit_usd, insolvent_debt_usd, liquidations, debt_repaid_usd,
+  // collateral_seized_usd, min_hf, withdrawals_failed, withdrawals_unserved_usd.
+  repeated MetricQuantiles metrics = 4;
+}
+
+// Exact nearest-rank quantiles of one metric over the run's paths (no interpolation).
+// Values are base-10 integers in the metric's own unit (wad USD, wad HF, or a count).
+message MetricQuantiles {
+  string name = 1;
+  string min = 2;
+  string p50 = 3;
+  string p90 = 4;
+  string p95 = 5;
+  string p99 = 6;
+  string max = 7;
 }
 
 message RunFailure {
