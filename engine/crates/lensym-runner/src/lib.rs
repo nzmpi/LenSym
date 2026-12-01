@@ -22,6 +22,9 @@ use ruint::aliases::U256;
 
 pub use sink::{FileSink, PathBatch, ResultSink};
 
+/// Per-path state is allocated up front (about 290 B per path), so `num_paths` is capped.
+pub const MAX_PATHS: u32 = 1_000_000;
+
 /// The metrics in [`RunSummary::metrics`], in order.
 pub const METRICS: [&str; 8] = [
     "deficit_usd",
@@ -60,6 +63,7 @@ pub enum Outcome {
 #[derive(Debug)]
 pub enum RunError {
     NoPaths,
+    TooManyPaths,
     Scenario(ScenarioError),
     /// The sink failed; rows written before it may exist.
     Sink(io::Error),
@@ -69,6 +73,7 @@ impl std::fmt::Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NoPaths => write!(f, "num_paths must be at least 1"),
+            Self::TooManyPaths => write!(f, "num_paths must be at most {MAX_PATHS}"),
             Self::Scenario(e) => write!(f, "invalid scenario: {e}"),
             Self::Sink(e) => write!(f, "result sink: {e}"),
         }
@@ -91,6 +96,9 @@ pub fn run(
 ) -> Result<Outcome, RunError> {
     if num_paths == 0 {
         return Err(RunError::NoPaths);
+    }
+    if num_paths > MAX_PATHS {
+        return Err(RunError::TooManyPaths);
     }
     World::new(scenario).map_err(RunError::Scenario)?;
     let workers = match workers {

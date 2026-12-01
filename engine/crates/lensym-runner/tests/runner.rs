@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use lensym_engine::result_hash;
 use lensym_proto::v1::{RunSummary, Scenario};
-use lensym_runner::{FileSink, Outcome, PathBatch, ResultSink, RunError, run};
+use lensym_runner::{FileSink, MAX_PATHS, Outcome, PathBatch, ResultSink, RunError, run};
 
 const PATHS: u32 = 6;
 const SEED: u64 = 42;
@@ -96,8 +96,8 @@ fn cancel_stops_and_keeps_written_paths() {
     else {
         panic!("{out:?}")
     };
-    // The first path cancels; at most the other worker's in-flight path also lands.
-    assert!((1..=2).contains(&paths_completed), "{paths_completed}");
+    // Already-finished paths still land: 1 written + channel (2) + one blocked send per worker (2).
+    assert!((1..=5).contains(&paths_completed), "{paths_completed}");
     let t = tables(sink.dir());
     assert_eq!(t[3].len(), paths_completed as usize);
     assert_eq!(rows_written, t.iter().map(Vec::len).sum::<usize>() as u64);
@@ -143,6 +143,18 @@ fn bad_input_is_rejected() {
     assert!(matches!(
         run(&scenario(), SEED, 0, 1, &mut sink, &never, |_| {}),
         Err(RunError::NoPaths)
+    ));
+    assert!(matches!(
+        run(
+            &scenario(),
+            SEED,
+            MAX_PATHS + 1,
+            1,
+            &mut sink,
+            &never,
+            |_| {}
+        ),
+        Err(RunError::TooManyPaths)
     ));
     let mut bad = scenario();
     bad.assets.clear();
