@@ -116,6 +116,14 @@ fn flat_process_is_exact_until_shocked() {
     assert_eq!(pts[3].1, pts[2].1);
     assert!(close(pts[4].1, 2400e18), "{}", pts[4].1);
     assert_eq!(pts[5].1, pts[4].1);
+
+    // next_time announces each point's time before it is drawn.
+    let mut pp = PricePath::new(&p, P0).unwrap();
+    let mut rng = path_rng(1, 0);
+    for want in times {
+        assert_eq!(pp.next_time(), Some(want));
+        assert_eq!(pp.next_point(&mut rng).unwrap().0, want);
+    }
 }
 
 #[test]

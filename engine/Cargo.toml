@@ -5,6 +5,7 @@ members = [
     "crates/lensym-market",
     "crates/lensym-math",
     "crates/lensym-proto",
+    "crates/lensym-sim",
 ]
 resolver = "3"
 

@@ -150,11 +150,7 @@ impl PricePath {
     /// shock, with every shock at that time applied. `None` only when ticks have run
     /// past `u64::MAX` ms and no shock is left. Prices are always in `1..=U256::MAX`.
     pub fn next_point<R: Rng + ?Sized>(&mut self, rng: &mut R) -> Option<(u64, U256)> {
-        let shock_at = self.shocks.get(self.next_shock).map(|s| s.0);
-        let t = match (self.next_tick, shock_at) {
-            (Some(a), Some(b)) => a.min(b),
-            (a, b) => a.or(b)?,
-        };
+        let t = self.next_time()?;
         if t > self.now {
             self.evolve((t - self.now) as f64 / MS_PER_YEAR, rng);
             self.now = t;
@@ -169,6 +165,15 @@ impl PricePath {
             self.next_tick = t.checked_add(self.tick_ms);
         }
         Some((t, self.price()))
+    }
+
+    /// The time of the point [`Self::next_point`] returns next; `None` when it returns `None`.
+    pub fn next_time(&self) -> Option<u64> {
+        let shock_at = self.shocks.get(self.next_shock).map(|s| s.0);
+        match (self.next_tick, shock_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     fn evolve<R: Rng + ?Sized>(&mut self, dt: f64, rng: &mut R) {
@@ -225,7 +230,8 @@ fn is_int(s: &str, signed: bool) -> bool {
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
-pub(crate) fn parse_u256(s: &str, field: &'static str) -> Result<U256, ParamError> {
+/// A base-10 integer string (digits only) as a U256.
+pub fn parse_u256(s: &str, field: &'static str) -> Result<U256, ParamError> {
     if !is_int(s, false) {
         return err(field, "must be a base-10 integer string");
     }
