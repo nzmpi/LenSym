@@ -1,4 +1,4 @@
-//! The simulated market around the protocol. For now: synthetic true-price paths, liquidity and the oracle.
+//! The simulated market around the protocol: true-price paths, liquidity and the oracle.
 
 pub mod liquidity;
 pub mod oracle;
