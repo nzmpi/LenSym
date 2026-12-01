@@ -222,6 +222,26 @@ fn withdrawal_counts_and_unserved_value() {
 }
 
 #[test]
+fn snapshot_shows_the_state_before_same_time_events() {
+    let mut s = crash();
+    s.snapshot_interval_ms = 1_000;
+    s.withdrawals = vec![Withdrawal {
+        at_ms: 1_000,
+        account: "lender".into(),
+        asset: "USDC".into(),
+        amount: "1000000000000".into(),
+    }];
+    let m = at(s, 2_000).metrics();
+    let cash: Vec<_> = m.snapshots.iter().map(|s| s.reserves[USDC].cash).collect();
+    let before = U256::from(9_800_000_000_000u64);
+    // At 1 s the withdrawal has not run yet; by 2 s (the horizon) it has.
+    assert_eq!(
+        cash,
+        [before, before, before - U256::from(1_000_000_000_000u64)]
+    );
+}
+
+#[test]
 fn snapshot_interval_is_validated() {
     let check = |horizon_ms, interval, ok: bool| {
         let mut s = crash();

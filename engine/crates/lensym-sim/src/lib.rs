@@ -300,7 +300,13 @@ impl World {
             });
         }
 
-        let mut initial = Vec::new();
+        // Snapshots first, so each pops before every other event at its time: the state at
+        // the start of the instant. The one at the horizon is taken by `World::metrics`,
+        // after the last event.
+        let snapshots = (0..scenario.horizon_ms).step_by(interval as usize);
+        let mut initial: Vec<_> = snapshots
+            .map(|t| (t, event(Kind::TakeSnapshot(TakeSnapshot {}))))
+            .collect();
         for (i, a) in world.assets.iter().enumerate() {
             let asset = i as u32;
             // The first point is at t = 0 and draws nothing, so its seed is unused.
@@ -319,9 +325,6 @@ impl World {
             let index = index as u32;
             initial.push((w.at_ms, event(Kind::Withdraw(Withdraw { index }))));
         }
-        // The snapshot at the horizon is taken by `World::metrics`, after the last event.
-        let snapshots = (0..scenario.horizon_ms).step_by(interval as usize);
-        initial.extend(snapshots.map(|t| (t, event(Kind::TakeSnapshot(TakeSnapshot {})))));
         Ok((world, initial))
     }
 
