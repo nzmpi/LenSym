@@ -1,0 +1,199 @@
+{
+  "name": "bridge-outage",
+  "description": "WETH falls 40% at 6 h while the bridge carrying the WETH oracle (20 min delay) is halted from 5 h to 11 h. Reserve params (LTV, liquidation threshold, bonus, reserve factor, protocol fee, rate strategy) and decimals: Aave v3.7.0 testnet market (aave-v3-origin cff15de, tests/mocks/AaveV3TestListing.sol); see scenarios/README.md. Everything else (prices, volatility, depth, oracle, bridge, positions, liquidators) is illustrative.",
+  "horizonMs": "86400000",
+  "assets": [
+    {
+      "symbol": "WETH",
+      "decimals": 18,
+      "initialPrice": "3000000000000000000000",
+      "reserve": {
+        "ltvBps": 8250,
+        "liquidationThresholdBps": 8600,
+        "liquidationBonusBps": 10500,
+        "reserveFactorBps": 1000,
+        "rateStrategy": {
+          "optimalUsageRatioBps": 4500,
+          "variableRateSlope1Bps": 400,
+          "variableRateSlope2Bps": 6000
+        },
+        "liquidationProtocolFeeBps": 1000
+      },
+      "priceProcess": {
+        "tickIntervalMs": "12000",
+        "gbm": {
+          "drift": "0",
+          "volatility": "600000000000000000"
+        },
+        "shocks": [
+          {
+            "atMs": "21600000",
+            "multiplier": "600000000000000000"
+          }
+        ]
+      },
+      "liquidity": {
+        "depthUsd": "5000000000000000000000000"
+      },
+      "oracle": {
+        "heartbeatMs": "3600000",
+        "deviationThresholdBps": 50,
+        "latencyMs": "12000",
+        "viaBridge": true
+      }
+    },
+    {
+      "symbol": "USDX",
+      "decimals": 6,
+      "initialPrice": "1000000000000000000",
+      "reserve": {
+        "ltvBps": 8250,
+        "liquidationThresholdBps": 8600,
+        "liquidationBonusBps": 10500,
+        "reserveFactorBps": 1000,
+        "rateStrategy": {
+          "optimalUsageRatioBps": 4500,
+          "variableRateSlope1Bps": 400,
+          "variableRateSlope2Bps": 6000
+        },
+        "liquidationProtocolFeeBps": 1000
+      },
+      "priceProcess": {
+        "tickIntervalMs": "12000",
+        "gbm": {
+          "drift": "0",
+          "volatility": "10000000000000000"
+        }
+      },
+      "liquidity": {
+        "depthUsd": "50000000000000000000000000"
+      },
+      "oracle": {
+        "heartbeatMs": "3600000",
+        "deviationThresholdBps": 10,
+        "latencyMs": "12000"
+      }
+    }
+  ],
+  "positions": [
+    {
+      "account": "lender",
+      "supplies": [
+        {
+          "asset": "USDX",
+          "amount": "5000000000000"
+        }
+      ]
+    },
+    {
+      "account": "borrower-hf-1.05",
+      "supplies": [
+        {
+          "asset": "WETH",
+          "amount": "100000000000000000000"
+        }
+      ],
+      "borrows": [
+        {
+          "asset": "USDX",
+          "amount": "245000000000"
+        }
+      ]
+    },
+    {
+      "account": "borrower-hf-1.10",
+      "supplies": [
+        {
+          "asset": "WETH",
+          "amount": "100000000000000000000"
+        }
+      ],
+      "borrows": [
+        {
+          "asset": "USDX",
+          "amount": "234000000000"
+        }
+      ]
+    },
+    {
+      "account": "borrower-hf-1.20",
+      "supplies": [
+        {
+          "asset": "WETH",
+          "amount": "100000000000000000000"
+        }
+      ],
+      "borrows": [
+        {
+          "asset": "USDX",
+          "amount": "215000000000"
+        }
+      ]
+    },
+    {
+      "account": "borrower-hf-1.40",
+      "supplies": [
+        {
+          "asset": "WETH",
+          "amount": "100000000000000000000"
+        }
+      ],
+      "borrows": [
+        {
+          "asset": "USDX",
+          "amount": "184000000000"
+        }
+      ]
+    },
+    {
+      "account": "borrower-hf-2.00",
+      "supplies": [
+        {
+          "asset": "WETH",
+          "amount": "100000000000000000000"
+        }
+      ],
+      "borrows": [
+        {
+          "asset": "USDX",
+          "amount": "129000000000"
+        }
+      ]
+    }
+  ],
+  "liquidators": [
+    {
+      "name": "fast-bot",
+      "reactionDelayMs": "12000",
+      "capital": [
+        {
+          "asset": "USDX",
+          "amount": "100000000000"
+        }
+      ],
+      "gasCostUsd": "5000000000000000000"
+    },
+    {
+      "name": "slow-bot",
+      "reactionDelayMs": "60000",
+      "capital": [
+        {
+          "asset": "USDX",
+          "amount": "2000000000000"
+        }
+      ],
+      "gasCostUsd": "5000000000000000000"
+    }
+  ],
+  "snapshotIntervalMs": "300000",
+  "bridge": {
+    "delayMs": "1200000",
+    "dropProbability": "0",
+    "halts": [
+      {
+        "startMs": "18000000",
+        "endMs": "39600000"
+      }
+    ]
+  }
+}
