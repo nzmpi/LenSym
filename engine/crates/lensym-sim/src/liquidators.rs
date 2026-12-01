@@ -25,6 +25,7 @@ use lensym_aave::{AavePool, AccountId, Liquidation, Protocol, U256};
 use lensym_market::price::parse_u256;
 use lensym_proto::v1 as proto;
 
+use crate::metrics::{LiquidationRecord, usd};
 use crate::{LiquidationAttempt, ScenarioError, World, asset_id, invalid};
 
 /// One liquidator's parameters and state.
@@ -83,11 +84,6 @@ struct Plan {
     profit: U256,
 }
 
-/// `amount` token units at `price` (wad USD per whole token).
-fn usd(amount: U256, price: U256, unit: U256) -> U256 {
-    amount.saturating_mul(price) / unit
-}
-
 impl World {
     /// Opens an attempt for every (liquidator, borrower) with HF < 1 and none pending.
     pub(crate) fn scan(&mut self, now: u64) {
@@ -136,6 +132,21 @@ impl World {
         l.wallet[d] = (l.wallet[d] - plan.result.debt_repaid).saturating_add(bought);
         l.pnl_usd = l.pnl_usd.saturating_add(plan.profit);
         l.liquidations += 1;
+        let (tc, td) = (self.assets[c].true_price, self.assets[d].true_price);
+        let r = plan.result;
+        self.tracker.liquidations.push(LiquidationRecord {
+            time_ms: now,
+            liquidator: a.liquidator,
+            borrower: a.borrower,
+            collateral: c,
+            debt: d,
+            debt_repaid: r.debt_repaid,
+            collateral_seized: r.collateral_received,
+            protocol_fee: r.protocol_fee,
+            bad_debt: r.bad_debt,
+            debt_repaid_usd: usd(r.debt_repaid, td, reserves[d].unit),
+            collateral_seized_usd: usd(r.collateral_received, tc, reserves[c].unit),
+        });
         self.pool = plan.pool;
         true
     }

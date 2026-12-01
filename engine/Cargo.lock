@@ -1301,6 +1301,7 @@ dependencies = [
  "lensym-proto",
  "prost",
  "rand_chacha 0.10.0",
+ "ruint",
  "serde_json",
  "sha2",
 ]

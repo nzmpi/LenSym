@@ -2,6 +2,7 @@
   "name": "eth-crash",
   "description": "ETH drops 40% at t=1h with a lagging oracle and a halted bridge.",
   "horizonMs": "86400000",
+  "snapshotIntervalMs": "3600000",
   "assets": [
     {
       "symbol": "WETH",
