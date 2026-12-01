@@ -135,6 +135,37 @@ fn bridged_capital_arrives_and_is_used() {
 
 #[test]
 fn picks_the_most_profitable_pair() {
+    // Both pairs profitable; the liquidator must seize the one with the bigger edge. WETH
+    // (tried first) nets its 5% bonus less the 10% fee share and a tiny impact; USDC
+    // (tried last) nets its own bonus with no sale. Both orders are checked, so neither
+    // "first" nor "last" passes.
+    for (usdc_bonus, seized) in [(10_800, USDC), (10_100, WETH)] {
+        // 10k USDC wallet: both pairs repay the same 10k.
+        let mut s = crash("600000000000000000", 10_000);
+        s.positions[1].supplies.push(usdc(50_000));
+        s.assets[USDC]
+            .reserve
+            .as_mut()
+            .unwrap()
+            .liquidation_bonus_bps = usdc_bonus;
+        let start = at(s.clone(), 0);
+        let w = at(s, HOUR + REACT);
+        assert_eq!(w.liquidators()[0].liquidations, 1, "bonus {usdc_bonus}");
+        let kept = if seized == WETH { USDC } else { WETH };
+        assert!(
+            collateral(&w, seized) < collateral(&start, seized),
+            "bonus {usdc_bonus}"
+        );
+        assert_eq!(
+            collateral(&w, kept),
+            collateral(&start, kept),
+            "bonus {usdc_bonus}"
+        );
+    }
+}
+
+#[test]
+fn unsellable_collateral_is_skipped() {
     let mut s = crash("600000000000000000", 1_000_000);
     // The borrower also posts 50k USDC; WETH is nearly unsellable.
     s.positions[1].supplies.push(usdc(50_000));
