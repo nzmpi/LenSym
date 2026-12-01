@@ -10,6 +10,7 @@
 //!   their accounts are passive.
 //! - Withdrawals are all or nothing, as in Aave; each one's outcome is kept in the state.
 //! - Liquidators: see [`liquidators`].
+//! - Metrics: see [`metrics`].
 //!
 //! [`Model::apply`] has no RNG, so a price step carries a seed drawn in [`Model::react`]
 //! and builds its own RNG from it: every random outcome is in the event log.
@@ -29,8 +30,10 @@ use rand_chacha::rand_core::SeedableRng;
 use sha2::{Digest, Sha256};
 
 pub mod liquidators;
+pub mod metrics;
 
 use liquidators::Liquidator;
+use metrics::{MAX_SNAPSHOTS, Tracker, usd};
 
 /// Wad USD to Aave's 8-decimal base currency.
 const WAD_PER_BASE: u64 = 10_000_000_000;
@@ -66,7 +69,7 @@ fn invalid(field: &'static str, reason: impl ToString) -> ScenarioError {
 /// An event of a path. Its prost encoding is the event-log format.
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct Event {
-    #[prost(oneof = "Kind", tags = "1, 2, 3, 4, 5, 6, 7")]
+    #[prost(oneof = "Kind", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
     pub kind: Option<Kind>,
 }
 
@@ -88,6 +91,8 @@ pub enum Kind {
     SendCapital(SendCapital),
     #[prost(message, tag = "7")]
     CapitalArrival(CapitalArrival),
+    #[prost(message, tag = "8")]
+    TakeSnapshot(TakeSnapshot),
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -146,6 +151,10 @@ pub struct CapitalArrival {
     pub liquidator: u32,
 }
 
+/// A metrics snapshot; read only.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TakeSnapshot {}
+
 fn event(kind: Kind) -> Event {
     Event { kind: Some(kind) }
 }
@@ -187,6 +196,8 @@ pub struct World {
     published: Vec<(usize, Published)>,
     /// Liquidation attempts the event being processed opened, for `react` to schedule.
     attempts: Vec<(u64, LiquidationAttempt)>,
+    horizon_ms: u64,
+    tracker: Tracker,
 }
 
 impl World {
@@ -221,6 +232,18 @@ impl World {
                 depth: Depth::new(a.liquidity.as_ref())?,
             });
         }
+        let interval = scenario.snapshot_interval_ms;
+        if interval == 0 {
+            return Err(invalid("snapshot_interval_ms", "must be > 0"));
+        }
+        // Before the horizon, plus the one at the horizon.
+        if scenario.horizon_ms.div_ceil(interval) >= MAX_SNAPSHOTS {
+            return Err(invalid(
+                "snapshot_interval_ms",
+                "more than 10,000 snapshots",
+            ));
+        }
+        let n_assets = assets.len();
         let pool = AavePool::new(configs).map_err(|e| invalid("assets.reserve", e))?;
         let bridge = Bridge::from_scenario(scenario)?;
 
@@ -242,6 +265,12 @@ impl World {
             pending: BTreeSet::new(),
             published: Vec::new(),
             attempts: Vec::new(),
+            horizon_ms: scenario.horizon_ms,
+            tracker: Tracker {
+                max_error_bps: vec![0; n_assets],
+                max_staleness_ms: vec![0; n_assets],
+                ..Tracker::default()
+            },
         };
         world.open_positions(scenario)?;
         for l in &scenario.liquidators {
@@ -271,7 +300,13 @@ impl World {
             });
         }
 
-        let mut initial = Vec::new();
+        // Snapshots first, so each pops before every other event at its time: the state at
+        // the start of the instant. The one at the horizon is taken by `World::metrics`,
+        // after the last event.
+        let snapshots = (0..scenario.horizon_ms).step_by(interval as usize);
+        let mut initial: Vec<_> = snapshots
+            .map(|t| (t, event(Kind::TakeSnapshot(TakeSnapshot {}))))
+            .collect();
         for (i, a) in world.assets.iter().enumerate() {
             let asset = i as u32;
             // The first point is at t = 0 and draws nothing, so its seed is unused.
@@ -316,6 +351,20 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// Token units `w` asks for at `now_ms`: its amount, or the balance for `U256::MAX`.
+    fn withdrawal_amount(&self, now_ms: u64, w: &Withdrawal) -> U256 {
+        if w.amount != U256::MAX {
+            return w.amount;
+        }
+        let r = &self.pool.reserves()[w.reserve];
+        let scaled = self
+            .pool
+            .user(w.account)
+            .map_or(U256::ZERO, |u| u[w.reserve].scaled_a_token);
+        let income = r.data.normalized_income(now_ms / 1000).unwrap_or(U256::MAX);
+        lensym_aave::token_math::a_token_balance(scaled, income).unwrap_or(U256::MAX)
     }
 
     pub fn pool(&self) -> &AavePool {
@@ -421,6 +470,7 @@ impl Model for World {
                 let heartbeat = a.feed.on_heartbeat(now);
                 self.published
                     .extend(deviation.into_iter().chain(heartbeat).map(|u| (i, u)));
+                self.track_error(i);
             }
             Kind::Heartbeat(h) => {
                 let i = h.asset as usize;
@@ -438,20 +488,30 @@ impl Model for World {
                     published_at: o.published_at,
                     price: U256::try_from_be_slice(&o.price).expect("32-byte price"),
                 };
-                if self.assets[o.asset as usize].chain.arrive(now, update) {
+                let i = o.asset as usize;
+                self.track_staleness(i, now);
+                if self.assets[i].chain.arrive(now, update) {
+                    self.track_error(i);
                     self.scan(now);
                 }
             }
             Kind::Withdraw(w) => {
                 let prices = self.pool_prices();
-                let w = &mut self.withdrawals[w.index as usize];
+                let i = w.index as usize;
+                let w = &self.withdrawals[i];
+                // Before the attempt: a failed "withdraw all" is the whole balance.
+                let asked = self.withdrawal_amount(now, w);
                 let outcome = self
                     .pool
                     .withdraw(now, w.account, w.reserve, w.amount, &prices);
-                w.outcome = Some(outcome);
+                let unit = self.pool.reserves()[w.reserve].unit;
                 if outcome.is_ok() {
                     self.scan(now);
+                } else {
+                    let lost = usd(asked, self.assets[w.reserve].true_price, unit);
+                    self.tracker.unserved_usd = self.tracker.unserved_usd.saturating_add(lost);
                 }
+                self.withdrawals[i].outcome = Some(outcome);
             }
             Kind::LiquidationAttempt(a) => {
                 if self.attempt(now, a) {
@@ -462,6 +522,10 @@ impl Model for World {
             Kind::CapitalArrival(c) => {
                 self.liquidators[c.liquidator as usize].credit_bridged();
                 self.scan(now);
+            }
+            Kind::TakeSnapshot(_) => {
+                let s = self.snapshot(now);
+                self.tracker.snapshots.push(s);
             }
         }
     }
