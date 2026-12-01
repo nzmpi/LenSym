@@ -5,6 +5,8 @@
 //! sequence tiebreak matters), random payloads, and an order-sensitive state.
 
 use lensym_engine::{Ctx, EventLog, Model, Rng, hex, replay, result_hash, run_path};
+use std::sync::atomic::AtomicBool;
+
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -59,7 +61,22 @@ const PATHS: u32 = 8;
 
 fn run(seed: u64, path: u32) -> (Walk, EventLog<Step>) {
     let initial = (0..4).map(|lane| (0, Step { lane, delta: 0 }));
-    run_path(Walk::default(), initial, HORIZON_MS, seed, path)
+    run_path(
+        Walk::default(),
+        initial,
+        HORIZON_MS,
+        seed,
+        path,
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+}
+
+#[test]
+fn cancelled_path_returns_none() {
+    let initial = [(0, Step { lane: 0, delta: 0 })];
+    let cancel = AtomicBool::new(true);
+    assert!(run_path(Walk::default(), initial, HORIZON_MS, SEED, 0, &cancel).is_none());
 }
 
 #[test]

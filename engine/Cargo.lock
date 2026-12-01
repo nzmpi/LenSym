@@ -1292,6 +1292,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lensym-runner"
+version = "0.1.0"
+dependencies = [
+ "lensym-engine",
+ "lensym-proto",
+ "lensym-sim",
+ "prost",
+ "ruint",
+ "serde_json",
+]
+
+[[package]]
 name = "lensym-sim"
 version = "0.1.0"
 dependencies = [
