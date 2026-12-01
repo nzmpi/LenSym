@@ -47,6 +47,9 @@ fn fixture_runs_deterministically_and_replays() {
     assert_eq!(world.state_hash(), again.state_hash());
     assert_ne!(log.hash(), run(&s, 7, 4).unwrap().1.hash());
 
+    // The 40% crash at 1 h gets the borrower liquidated, so replay covers liquidators.
+    assert!(world.liquidators()[0].liquidations > 0);
+
     let (fresh, _) = World::new(&s).unwrap();
     assert_eq!(replay(fresh, &log).state_hash(), world.state_hash());
 
@@ -69,7 +72,8 @@ fn positions_open_at_t0() {
         .unwrap();
     // 100 WETH * $3000 * 0.825 / $200k debt = 1.2375.
     assert_eq!(hf, U256::from(1_237_500_000_000_000_000u64));
-    assert_eq!(world.account("bot-1"), None);
+    // Liquidators follow the positions.
+    assert_eq!(world.account("bot-1"), Some(2));
 }
 
 #[test]
