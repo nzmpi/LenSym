@@ -51,7 +51,7 @@ impl fmt::Display for ParamError {
 
 impl std::error::Error for ParamError {}
 
-fn err<T>(field: &'static str, reason: &'static str) -> Result<T, ParamError> {
+pub(crate) fn err<T>(field: &'static str, reason: &'static str) -> Result<T, ParamError> {
     Err(ParamError { field, reason })
 }
 
