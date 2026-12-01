@@ -72,5 +72,6 @@
     "delayMs": "1200000",
     "dropProbability": "10000000000000000",
     "halts": [{ "startMs": "3600000", "endMs": "7200000" }]
-  }
+  },
+  "withdrawals": [{ "atMs": "7200000", "account": "lender", "asset": "USDC", "amount": "5000000000000" }]
 }

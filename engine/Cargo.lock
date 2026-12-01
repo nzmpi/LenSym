@@ -1292,6 +1292,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "lensym-sim"
+version = "0.1.0"
+dependencies = [
+ "lensym-aave",
+ "lensym-engine",
+ "lensym-market",
+ "lensym-proto",
+ "prost",
+ "rand_chacha 0.10.0",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

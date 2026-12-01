@@ -1,0 +1,18 @@
+[package]
+name = "lensym-sim"
+version = "0.1.0"
+edition.workspace = true
+license = "MIT"
+publish = false
+
+[dependencies]
+lensym-aave = { path = "../lensym-aave" }
+lensym-engine = { path = "../lensym-engine" }
+lensym-market = { path = "../lensym-market" }
+lensym-proto = { path = "../lensym-proto" }
+prost = "=0.14.6"
+rand_chacha = "=0.10.0"
+sha2 = "=0.11.2"
+
+[dev-dependencies]
+serde_json = "=1.0.154"
