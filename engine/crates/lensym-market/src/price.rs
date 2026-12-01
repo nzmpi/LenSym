@@ -225,7 +225,7 @@ fn is_int(s: &str, signed: bool) -> bool {
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn parse_u256(s: &str, field: &'static str) -> Result<U256, ParamError> {
+pub(crate) fn parse_u256(s: &str, field: &'static str) -> Result<U256, ParamError> {
     if !is_int(s, false) {
         return err(field, "must be a base-10 integer string");
     }
