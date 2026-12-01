@@ -25,5 +25,6 @@ Rules:
 - Never run the `auditor` unless the user asks for it.
 - When an agent returns QUESTIONS, ask the user (never answer them by guessing), then resume that agent with the answers.
 - Nobody invents facts. Nobody commits to `main` directly.
+- Everyone is brief: the main session's messages and every agent's report, PR description and comment, without dropping required items.
 - Nobody commits or posts sensitive data (API keys, tokens, passwords, private keys, credentials, `.env` files, personal data). When in doubt, ask the user first.
 - `PLAN.md` is local only (gitignored). Agents in a separate worktree don't have it: give them the relevant plan items in the prompt.
