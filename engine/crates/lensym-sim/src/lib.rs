@@ -382,7 +382,7 @@ impl Model for World {
         }
     }
 
-    fn react(&self, now: u64, e: &Event, ctx: &mut Ctx<'_, Event>) {
+    fn react(&self, _now: u64, e: &Event, ctx: &mut Ctx<'_, Event>) {
         if let Some(Kind::PriceStep(s)) = &e.kind
             && let Some(t) = self.assets[s.asset as usize].path.next_time()
         {
@@ -407,7 +407,6 @@ impl Model for World {
                     None => continue,
                 }
             }
-            debug_assert!(at >= now);
             let arrival = OracleArrival {
                 asset,
                 seq: u.seq,

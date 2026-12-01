@@ -50,7 +50,7 @@ fn fixture_runs_deterministically_and_replays() {
     let (fresh, _) = World::new(&s).unwrap();
     assert_eq!(replay(fresh, &log).state_hash(), world.state_hash());
 
-    // 2 h of 12 s ticks per asset, at least.
+    // 24 h of 12 s ticks for each of the 2 assets, at least.
     assert!(log.entries().len() > 2 * 86_400_000 / 12_000);
     // The lender's withdrawal ran (cash: 10M - 200k USDC, so 5M is paid).
     assert_eq!(
