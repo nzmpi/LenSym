@@ -3,7 +3,6 @@
 
 use std::path::Path;
 
-use lensym_aave::U256;
 use lensym_proto::v1::Scenario;
 use lensym_sim::metrics::PathMetrics;
 use lensym_sim::run;
@@ -51,13 +50,15 @@ fn exactly_the_three_bundled_scenarios() {
     );
 }
 
+/// Index of `slow-bot` in `liquidators`.
+const SLOW: usize = 1;
+
 #[test]
-fn price_crash_liquidates_right_after_the_shock() {
+fn price_crash_liquidates_during_the_fall() {
     let m = metrics("price-crash");
     let first = first_liquidation(&m);
-    // 12 s oracle latency + 12 s reaction (fast bot), with slack for the tick.
-    assert!((SHOCK..SHOCK + 60_000).contains(&first), "{first}");
-    assert!(m.summary.deficit_usd > U256::ZERO);
+    // The 12-step fall runs from 6 h to 7 h 50 min; the oracle keeps up (12 s latency).
+    assert!((SHOCK..SHOCK + 2 * HOUR).contains(&first), "{first}");
 }
 
 #[test]
@@ -65,16 +66,9 @@ fn delayed_oracle_liquidates_late_and_is_stale() {
     let m = metrics("delayed-oracle");
     assert!(first_liquidation(&m) >= SHOCK + HOUR / 2);
     assert!(m.summary.max_staleness_ms[WETH] >= HOUR / 2);
-    // While the crash is in flight, the chain still shows the pre-crash price.
-    let snap = m
-        .snapshots
-        .iter()
-        .find(|s| s.time_ms == SHOCK + 15 * 60_000)
-        .unwrap();
+    let crash = metrics("price-crash");
     assert!(
-        snap.prices[WETH].error_bps > 5_000,
-        "{}",
-        snap.prices[WETH].error_bps
+        m.summary.max_abs_oracle_error_bps[WETH] > crash.summary.max_abs_oracle_error_bps[WETH]
     );
 }
 
@@ -89,7 +83,21 @@ fn bridge_outage_freezes_the_weth_oracle_during_the_halt() {
         .collect();
     assert_eq!(halted.len(), 6 * 12 + 1);
     assert!(halted.iter().all(|&p| p == halted[0]));
-    // Held updates land at 11 h; liquidations wait for them.
-    assert!(first_liquidation(&m) >= 11 * HOUR);
+    // Updates sent during the halt, the whole fall included, leave at 11 h and land at
+    // 11 h 20 min (20 min bridge delay); liquidations wait for them.
+    assert!(first_liquidation(&m) >= 11 * HOUR + 20 * 60_000);
     assert!(m.summary.max_staleness_ms[WETH] >= 6 * HOUR);
+}
+
+#[test]
+fn oracle_delay_changes_bad_debt_and_both_liquidators_act() {
+    let [crash, delayed, bridge] = ["price-crash", "delayed-oracle", "bridge-outage"].map(metrics);
+    let deficit = |m: &PathMetrics| m.summary.deficit_usd;
+    // A timely oracle liquidates during the fall; a late one lets positions sink further.
+    assert!(deficit(&crash) < deficit(&delayed));
+    assert!(deficit(&crash) < deficit(&bridge));
+    assert_ne!(deficit(&delayed), deficit(&bridge));
+    for m in [&crash, &delayed, &bridge] {
+        assert!(m.summary.liquidators[SLOW].liquidations > 0);
+    }
 }

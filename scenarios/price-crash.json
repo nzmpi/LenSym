@@ -1,6 +1,6 @@
 {
   "name": "price-crash",
-  "description": "WETH falls 40% at 6 h; the oracle follows within one 12 s latency. Reserve params (LTV, liquidation threshold, bonus, reserve factor, protocol fee, rate strategy) and decimals: Aave v3.7.0 testnet market (aave-v3-origin cff15de, tests/mocks/AaveV3TestListing.sol); see scenarios/README.md. Everything else (prices, volatility, depth, oracle, bridge, positions, liquidators) is illustrative.",
+  "description": "WETH falls 40% from 6 h to 7 h 50 min (12 steps of ~4.2%, every 10 min); the oracle follows within one 12 s latency. Reserve params (LTV, liquidation threshold, bonus, reserve factor, protocol fee, rate strategy) and decimals: Aave v3.7.0 testnet market (aave-v3-origin cff15de, tests/mocks/AaveV3TestListing.sol); see scenarios/README.md. Everything else (prices, volatility, depth, oracle, bridge, positions, liquidators) is illustrative.",
   "horizonMs": "86400000",
   "assets": [
     {
@@ -28,7 +28,51 @@
         "shocks": [
           {
             "atMs": "21600000",
-            "multiplier": "600000000000000000"
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "22200000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "22800000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "23400000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "24000000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "24600000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "25200000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "25800000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "26400000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "27000000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "27600000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "28200000",
+            "multiplier": "958324528627147962"
           }
         ]
       },
@@ -167,7 +211,7 @@
       "capital": [
         {
           "asset": "USDX",
-          "amount": "100000000000"
+          "amount": "10000000000"
         }
       ],
       "gasCostUsd": "5000000000000000000"
