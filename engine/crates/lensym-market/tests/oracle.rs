@@ -13,6 +13,7 @@ fn cfg(heartbeat_ms: u64, bps: u32, latency_ms: u64) -> Oracle {
         heartbeat_ms,
         deviation_threshold_bps: bps,
         latency_ms,
+        via_bridge: false,
     }
 }
 

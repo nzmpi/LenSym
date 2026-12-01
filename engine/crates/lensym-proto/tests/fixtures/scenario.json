@@ -26,7 +26,7 @@
         "shocks": [{ "atMs": "3600000", "multiplier": "600000000000000000" }]
       },
       "liquidity": { "depthUsd": "5000000000000000000000000" },
-      "oracle": { "heartbeatMs": "3600000", "deviationThresholdBps": 50, "latencyMs": "24000" }
+      "oracle": { "heartbeatMs": "3600000", "deviationThresholdBps": 50, "latencyMs": "24000", "viaBridge": true }
     },
     {
       "symbol": "USDC",
@@ -64,7 +64,8 @@
       "name": "bot-1",
       "reactionDelayMs": "12000",
       "capital": [{ "asset": "USDC", "amount": "1000000000000" }],
-      "gasCostUsd": "5000000000000000000"
+      "gasCostUsd": "5000000000000000000",
+      "bridgedCapital": [{ "asset": "USDC", "amount": "500000000000" }]
     }
   ],
   "bridge": {
