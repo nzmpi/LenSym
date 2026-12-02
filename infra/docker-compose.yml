@@ -6,10 +6,16 @@ services:
       dockerfile: engine/Dockerfile
       args:
         LENSYM_GIT_SHA: ${LENSYM_GIT_SHA:-unknown}
+    environment:
+      LENSYM_SINK: clickhouse
+      LENSYM_CLICKHOUSE_URL: http://clickhouse:8123
+      LENSYM_CLICKHOUSE_USER: lensym
+      LENSYM_CLICKHOUSE_PASSWORD: lensym
+    depends_on:
+      clickhouse:
+        condition: service_healthy
     ports:
       - "127.0.0.1:50051:50051"
-    volumes:
-      - engine-results:/results
 
   postgres:
     image: postgres:18
@@ -52,6 +58,5 @@ services:
       retries: 10
 
 volumes:
-  engine-results:
   postgres-data:
   clickhouse-data:

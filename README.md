@@ -39,12 +39,14 @@ The ClickHouse tables are created from `infra/clickhouse/initdb/*.sql`, which th
 
 `npm start -w api` runs the API from source (no build step) on `LENSYM_API_HOST:LENSYM_API_PORT` (default 127.0.0.1:3000). It reads `api/.env` if present: `cp api/.env.example api/.env` has the compose dev values. It applies PostgreSQL migrations at boot and exits if they fail or a required variable is missing. The engine is at `LENSYM_ENGINE_URL` (default `http://127.0.0.1:50051`). `GET /health` reports `postgres`, `clickhouse` and `engine` as `ok` or `error`; it returns 503 only when PostgreSQL or ClickHouse is down.
 
+Runs: `POST /runs` with `{scenarioId, scenarioVersion?, seed, numPaths}` (`seed` is a uint64 as a decimal string; `numPaths` 1 to 1,000,000; the latest version by default) starts a run on the engine and returns it (201), or marks it failed and returns 400 (rejected) or 503 (engine down). `GET /runs/:id` returns its status. `POST /runs/:id/cancel` requests a cancel (202); the engine's final message decides the status, so a run that was finishing may still complete. `GET /runs/:id/events` is a server-sent event stream: a `status` event, `progress` events, then a final `status` event, and the stream closes. A run is `completed` only after the engine reports its rows written. `failed` and `cancelled` runs may leave partial ClickHouse rows; remove them by `run_id` as described under the result sink. After a restart, the API re-attaches to unfinished runs. It assumes a single API instance.
+
 ### Result sink
 
 The engine writes each run's rows to one sink, chosen by `LENSYM_SINK`:
 
-- `file` (default): JSON Lines files under `LENSYM_RESULTS_DIR/<run_id>/` (default `./results`; `/results` in the compose engine).
-- `clickhouse`: the `lensym` ClickHouse database, through `LENSYM_CLICKHOUSE_URL`, `LENSYM_CLICKHOUSE_USER` and `LENSYM_CLICKHOUSE_PASSWORD` (all required; for the compose ClickHouse: `http://127.0.0.1:8123`, `lensym`, `lensym`). A run_id that already has rows is refused; remove them with `DELETE FROM lensym.<table> WHERE run_id = '...'` on each table.
+- `file` (default): JSON Lines files under `LENSYM_RESULTS_DIR/<run_id>/` (default `./results`).
+- `clickhouse`: the `lensym` ClickHouse database, through `LENSYM_CLICKHOUSE_URL`, `LENSYM_CLICKHOUSE_USER` and `LENSYM_CLICKHOUSE_PASSWORD` (all required; for the compose ClickHouse: `http://127.0.0.1:8123`, `lensym`, `lensym`). The compose engine uses this sink. A run_id that already has rows is refused; remove them with `DELETE FROM lensym.<table> WHERE run_id = '...'` on each table.
 
 Both sinks write the same rows. Database integration tests are `#[ignore]`d; with `docker compose up postgres clickhouse` running and the variables above set, run `cargo test --workspace -- --ignored` in `engine/`, and, with `DATABASE_URL=postgres://lensym:lensym@127.0.0.1:5432/lensym` also set, `npm run test:integration -w api`.
 

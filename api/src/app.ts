@@ -1,11 +1,18 @@
 import Fastify from "fastify";
 import { HealthCheckResponse_ServingStatus } from "@lensym/proto/grpc/health/v1/health";
 import type { Clients } from "./clients.ts";
+import { Runs, runRoutes } from "./runs.ts";
 import { scenarioRoutes } from "./scenarios.ts";
+
+declare module "fastify" {
+  interface FastifyInstance {
+    runs: Runs;
+  }
+}
 
 const CHECK_TIMEOUT_MS = 3000;
 
-export function buildApp(clients: Pick<Clients, "pg" | "clickhouse" | "engineHealth">, opts = { logger: true }) {
+export function buildApp(clients: Pick<Clients, "pg" | "clickhouse" | "engine" | "engineHealth">, opts = { logger: true }) {
   const app = Fastify(opts);
 
   // A dependency check: "ok", or "error" (logged) if it throws or takes longer than CHECK_TIMEOUT_MS.
@@ -44,6 +51,12 @@ export function buildApp(clients: Pick<Clients, "pg" | "clickhouse" | "engineHea
   });
 
   scenarioRoutes(app, clients.pg);
+
+  const runs = new Runs(clients.pg, clients.engine, app.log);
+  app.decorate("runs", runs);
+  // Before the server closes: open SSE streams would otherwise keep it waiting.
+  app.addHook("preClose", async () => runs.close());
+  runRoutes(app, runs);
 
   return app;
 }

@@ -12,6 +12,7 @@ const clients = createClients(config);
 const seeded = await seedScenarios(clients.pg, new URL("../../scenarios/", import.meta.url));
 const app = buildApp(clients);
 app.log.info({ seeded }, "bundled scenarios seeded");
+app.log.info({ runs: await app.runs.resume() }, "following unfinished runs");
 app.addHook("onClose", async () => {
   await Promise.all([clients.pg.end(), clients.clickhouse.close()]);
 });
