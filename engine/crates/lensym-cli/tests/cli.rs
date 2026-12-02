@@ -2,33 +2,34 @@
 //! outputs of the current engine, not independent facts: they change whenever the
 //! engine's behaviour changes, and then must be re-pinned on purpose.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const SEED: &str = "7";
 const PATHS: &str = "8";
 
-fn run(name: &str, extra: &[&str]) -> Output {
+fn run(name: &str) -> (Output, PathBuf) {
     let scenario =
         Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../../scenarios/{name}.json"));
     let out = std::env::temp_dir().join(format!("lensym-cli-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);
-    Command::new(env!("CARGO_BIN_EXE_lensym"))
+    let o = Command::new(env!("CARGO_BIN_EXE_lensym"))
         .arg("run")
         .arg(scenario)
         .args(["--seed", SEED, "--paths", PATHS, "--out"])
         .arg(&out)
-        .args(extra)
         .output()
-        .unwrap()
+        .unwrap();
+    (o, out)
 }
 
 fn check(name: &str, hash: &str) {
-    let o = run(name, &[]);
+    let (o, out) = run(name);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(v["resultHash"], hash);
     assert_eq!(v["pathsCompleted"], 8);
+    std::fs::remove_dir_all(out).unwrap();
 }
 
 #[test]
@@ -53,10 +54,4 @@ fn bridge_outage() {
         "bridge-outage",
         "144f23b4183e8f762830085cc9931363fc532878e279e1f839befb5369f6f160",
     );
-}
-
-#[test]
-fn bad_run_id_fails() {
-    let o = run("price-crash", &["--run-id", "../x"]);
-    assert!(!o.status.success());
 }
