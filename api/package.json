@@ -8,9 +8,16 @@
     "migrate:create": "node-pg-migrate create -m migrations --migration-file-language sql",
     "typecheck": "tsc",
     "test": "vitest run --exclude \"integration/**\" --passWithNoTests",
-    "test:integration": "vitest run --dir integration"
+    "test:integration": "vitest run --dir integration",
+    "start": "node --env-file-if-exists=.env src/main.ts"
   },
   "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@clickhouse/client": "1.25.0",
+    "@connectrpc/connect": "2.3.0",
+    "@connectrpc/connect-node": "2.3.0",
+    "@lensym/proto": "0.1.0",
+    "fastify": "5.12.8",
     "node-pg-migrate": "9.0.0",
     "pg": "8.23.1"
   },
