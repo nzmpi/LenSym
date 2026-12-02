@@ -8,6 +8,7 @@
 //! committed), so a run whose `finish` returned has all its rows in ClickHouse.
 
 use std::io;
+use std::time::Duration;
 
 use bytes::Bytes;
 use clickhouse::types::UInt256;
@@ -23,6 +24,11 @@ use tokio::runtime::Runtime;
 pub const DATABASE: &str = "lensym";
 /// Default [`ClickHouseSink::batch_rows`].
 pub const BATCH_ROWS: usize = 50_000;
+/// Bounds on each ClickHouse call, so a silent server fails the run instead of
+/// hanging it (cancel is only checked between paths).
+pub const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(60);
+pub const END_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Connection settings, from `LENSYM_CLICKHOUSE_URL`, `LENSYM_CLICKHOUSE_USER` and
 /// `LENSYM_CLICKHOUSE_PASSWORD`.
@@ -166,7 +172,8 @@ impl ClickHouseSink {
             .build()?;
         let client = config.client();
         let exists = rt
-            .block_on(
+            .block_on(tokio::time::timeout(
+                QUERY_TIMEOUT,
                 client
                     .query(
                         "SELECT count() FROM (
@@ -180,7 +187,8 @@ impl ClickHouseSink {
                     .bind(run_id)
                     .bind(run_id)
                     .fetch_one::<u64>(),
-            )
+            ))
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ClickHouse query timed out"))?
             .map_err(io::Error::other)?;
         if exists > 0 {
             return Err(io::Error::new(
@@ -230,7 +238,11 @@ async fn insert<T: RowOwned + RowWrite>(
     if rows.is_empty() {
         return Ok(());
     }
-    let mut insert = client.insert::<T>(table).await?;
+    // No network call here (validation is off); the timeouts bound the INSERT itself.
+    let mut insert = client
+        .insert::<T>(table)
+        .await?
+        .with_timeouts(Some(SEND_TIMEOUT), Some(END_TIMEOUT));
     for row in rows {
         insert.write(row).await?;
     }
