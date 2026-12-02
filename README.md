@@ -35,6 +35,15 @@ This starts PostgreSQL 18 and ClickHouse 26.8, and builds (minutes the first tim
 
 The ClickHouse tables are created from `infra/clickhouse/initdb/*.sql`, which the image runs only when its data volume is empty. To apply a schema change to an existing setup, run `docker compose down -v` (this deletes all local PostgreSQL and ClickHouse data). Starting ClickHouse once with `CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS=1` reruns every file: it creates new tables and applies new idempotent files (e.g. `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`), but it does not change tables that already exist through their `CREATE TABLE IF NOT EXISTS`.
 
+### Result sink
+
+The engine writes each run's rows to one sink, chosen by `LENSYM_SINK`:
+
+- `file` (default): JSON Lines files under `LENSYM_RESULTS_DIR/<run_id>/` (default `./results`; `/results` in the compose engine).
+- `clickhouse`: the `lensym` ClickHouse database, through `LENSYM_CLICKHOUSE_URL`, `LENSYM_CLICKHOUSE_USER` and `LENSYM_CLICKHOUSE_PASSWORD` (all required; for the compose ClickHouse: `http://127.0.0.1:8123`, `lensym`, `lensym`). A run_id that already has rows is refused; remove them with `DELETE FROM lensym.<table> WHERE run_id = '...'` on each table.
+
+Both sinks write the same rows. Database integration tests are `#[ignore]`d; with `docker compose up postgres clickhouse` running and the variables above set, run `cargo test --workspace -- --ignored` in `engine/`, and `DATABASE_URL=postgres://lensym:lensym@127.0.0.1:5432/lensym npm run test:integration -w api`.
+
 ## Credits
 
 The protocol model is based on Aave v3. [aave-dao/aave-v3-origin](https://github.com/aave-dao/aave-v3-origin) **v3.7.0** is the parity reference for the Solidity parity tests and the source of the formulas ported to Rust. The Licensed Work (Aave v3.7) is (c) 2026 Aave DAO, represented by its governance smart contracts, and is licensed under the Business Source License 1.1 (Licensor: Aave DAO, represented by its governance smart contracts; see its [LICENSE](https://github.com/aave-dao/aave-v3-origin/blob/v3.7.0/LICENSE)). `engine/crates/lensym-math` and `engine/crates/lensym-aave` port Aave code and `contracts/` (Foundry harness and generated parity vectors) builds on it; all three stay under BUSL-1.1 (see [engine/crates/lensym-math/LICENSE](engine/crates/lensym-math/LICENSE), [engine/crates/lensym-aave/LICENSE](engine/crates/lensym-aave/LICENSE) and [contracts/LICENSE](contracts/LICENSE)); everything else is MIT (see [LICENSE](LICENSE)).

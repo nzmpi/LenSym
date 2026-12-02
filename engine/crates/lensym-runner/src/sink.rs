@@ -2,8 +2,9 @@
 //!
 //! [`FileSink`] writes a run directory of JSON Lines files, one per table:
 //! `events`, `path_timeseries`, `liquidations`, `path_summary`. Every row carries
-//! `run_id` and `path`; U256 values are base-10 strings. An `events` row holds the hex
-//! prost encoding of the event, so a path's log (and its hash) can be rebuilt.
+//! `run_id` and `path`; U256 values are base-10 strings. An `events` row holds its
+//! position in the log (`seq`) and the hex prost encoding of the event, so a path's log
+//! (and its hash) can be rebuilt.
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
@@ -83,8 +84,9 @@ impl FileSink {
 impl ResultSink for FileSink {
     fn write_batch(&mut self, b: &PathBatch) -> io::Result<u64> {
         let m = &b.metrics;
-        for e in b.log.entries() {
-            let row = json!({"time_ms": e.time_ms, "event": hex(&e.event.encode_to_vec())});
+        for (seq, e) in b.log.entries().iter().enumerate() {
+            let row =
+                json!({"seq": seq, "time_ms": e.time_ms, "event": hex(&e.event.encode_to_vec())});
             self.row(0, b.path, row)?;
         }
         for s in &m.snapshots {

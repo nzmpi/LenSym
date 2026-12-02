@@ -4,6 +4,8 @@
 //! run's state lives in a `watch` channel that every StreamProgress subscriber reads.
 //! The last [`REMEMBERED_RUNS`] finished runs are kept in memory (not across restarts).
 
+pub mod clickhouse_sink;
+
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -12,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use clickhouse_sink::{ClickHouseConfig, ClickHouseSink};
 use lensym_engine::hex;
 use lensym_proto::v1::engine_service_server::EngineService;
 use lensym_proto::v1::stream_progress_response::Update;
@@ -40,10 +43,14 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 /// Opens the result sink of a run, given its run_id.
 pub type SinkFactory<S> = Arc<dyn Fn(&str) -> io::Result<S> + Send + Sync>;
 
-/// The sink the server uses: a [`FileSink`] run directory under `root`. Swap this for
-/// another [`ResultSink`] (M5: ClickHouse).
+/// A [`FileSink`] run directory under `root`.
 pub fn open_sink(root: PathBuf) -> SinkFactory<FileSink> {
     Arc::new(move |run_id| FileSink::create(&root, run_id))
+}
+
+/// A [`ClickHouseSink`] per run.
+pub fn open_clickhouse_sink(config: ClickHouseConfig) -> SinkFactory<ClickHouseSink> {
+    Arc::new(move |run_id| ClickHouseSink::create(&config, run_id))
 }
 
 #[derive(Clone, Default)]
