@@ -9,6 +9,7 @@ use lensym_proto::v1::engine_service_server::EngineServiceServer;
 use lensym_proto::v1::stream_progress_response::Update;
 use lensym_proto::v1::{
     CancelRunRequest, RunProgress, Scenario, StartRunRequest, StreamProgressRequest,
+    StreamProgressResponse,
 };
 use lensym_runner::{MAX_PATHS, PathBatch, ResultSink};
 use lensym_server::{ENGINE_VERSION, Engine, GIT_SHA, SinkFactory, open_sink};
@@ -41,18 +42,22 @@ fn req(run_id: &str, num_paths: u32) -> StartRunRequest {
     }
 }
 
-async fn serve<S: ResultSink + Send + 'static>(sinks: SinkFactory<S>, remembered: usize) -> Client {
+async fn serve<S: ResultSink + Send + 'static>(
+    sinks: SinkFactory<S>,
+    remembered: usize,
+) -> (Client, Engine<S>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let engine = Engine::new(sinks, remembered);
     tokio::spawn(
         Server::builder()
-            .add_service(EngineServiceServer::new(engine))
+            .add_service(EngineServiceServer::new(engine.clone()))
             .serve_with_incoming(TcpListenerStream::new(listener)),
     );
-    EngineServiceClient::connect(format!("http://{addr}"))
+    let client = EngineServiceClient::connect(format!("http://{addr}"))
         .await
-        .unwrap()
+        .unwrap();
+    (client, engine)
 }
 
 async fn stream(c: &mut Client, run_id: &str) -> Result<Vec<Update>, tonic::Status> {
@@ -90,7 +95,7 @@ async fn cancel(c: &mut Client, run_id: &str) {
 #[tokio::test]
 async fn run_completes_and_replays() {
     let root = tmp("complete");
-    let mut c = serve(open_sink(root.clone()), 10).await;
+    let (mut c, _) = serve(open_sink(root.clone()), 10).await;
     let resp = c.start_run(req("a", 3)).await.unwrap().into_inner();
     assert_eq!(resp.engine_version, ENGINE_VERSION);
     assert_eq!(resp.git_sha, GIT_SHA);
@@ -135,13 +140,16 @@ async fn run_completes_and_replays() {
 #[tokio::test]
 async fn bad_requests_are_rejected() {
     let root = tmp("bad");
-    let mut c = serve(open_sink(root.clone()), 10).await;
+    let (mut c, _) = serve(open_sink(root.clone()), 10).await;
     let mut no_scenario = req("x", 1);
     no_scenario.scenario = None;
     let mut bad_scenario = req("x", 1);
     bad_scenario.scenario.as_mut().unwrap().assets.clear();
     for r in [
         req("", 1),
+        req("run.1", 1),
+        req("../x", 1),
+        req(&"a".repeat(129), 1),
         req("x", 0),
         req("x", MAX_PATHS + 1),
         no_scenario,
@@ -162,10 +170,46 @@ async fn bad_requests_are_rejected() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Starts a long run and waits until it has written a path (it holds the run slot).
+async fn start_long(c: &mut Client, run_id: &str) -> tonic::Streaming<StreamProgressResponse> {
+    c.start_run(req(run_id, 100_000)).await.unwrap();
+    let mut s = c
+        .stream_progress(StreamProgressRequest {
+            run_id: run_id.into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    loop {
+        match s.message().await.unwrap().unwrap().update.unwrap() {
+            Update::Progress(p) if p.paths_completed > 0 => return s,
+            Update::Progress(_) => {}
+            u => panic!("{u:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn shutdown_cancels_runs_and_refuses_new_ones() {
+    let root = tmp("shutdown");
+    let (mut c, engine) = serve(open_sink(root.clone()), 10).await;
+    let mut s = start_long(&mut c, "long").await;
+    engine.cancel_all();
+    engine.wait_idle().await;
+    let mut rest = Vec::new();
+    while let Some(m) = s.message().await.unwrap() {
+        rest.push(m.update.unwrap());
+    }
+    assert_eq!(terminal(&rest), &Update::Cancelled(Default::default()));
+    let err = c.start_run(req("late", 1)).await.unwrap_err();
+    assert_eq!(err.code(), Code::Unavailable);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn cancel_running_and_queued_runs() {
     let root = tmp("cancel");
-    let mut c = serve(open_sink(root.clone()), 10).await;
+    let (mut c, _) = serve(open_sink(root.clone()), 10).await;
     c.start_run(req("long", 100_000)).await.unwrap();
     let mut s = c
         .stream_progress(StreamProgressRequest {
@@ -206,7 +250,7 @@ async fn cancel_running_and_queued_runs() {
 async fn sink_failures_and_panics_end_in_run_failure() {
     let root = tmp("fail");
     std::fs::create_dir_all(root.join("taken")).unwrap();
-    let mut c = serve(open_sink(root.clone()), 10).await;
+    let (mut c, _) = serve(open_sink(root.clone()), 10).await;
     c.start_run(req("taken", 1)).await.unwrap();
     let updates = stream(&mut c, "taken").await.unwrap();
     assert!(
@@ -216,7 +260,7 @@ async fn sink_failures_and_panics_end_in_run_failure() {
 
     let finished = Arc::new(AtomicBool::new(false));
     let f = finished.clone();
-    let mut c = serve(Arc::new(move |_: &str| Ok(Panicky(f.clone()))), 10).await;
+    let (mut c, _) = serve(Arc::new(move |_: &str| Ok(Panicky(f.clone()))), 10).await;
     c.start_run(req("p", 4)).await.unwrap();
     let updates = stream(&mut c, "p").await.unwrap();
     let Update::Failure(failure) = terminal(&updates) else {
@@ -247,7 +291,7 @@ impl ResultSink for Panicky {
 #[tokio::test]
 async fn only_the_last_finished_runs_are_remembered() {
     let root = tmp("evict");
-    let mut c = serve(open_sink(root.clone()), 1).await;
+    let (mut c, _) = serve(open_sink(root.clone()), 1).await;
     for id in ["r1", "r2"] {
         c.start_run(req(id, 1)).await.unwrap();
         stream(&mut c, id).await.unwrap();

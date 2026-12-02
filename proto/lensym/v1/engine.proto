@@ -25,7 +25,8 @@ service EngineService {
 }
 
 message StartRunRequest {
-  // Assigned by the API; every result row carries it.
+  // Assigned by the API; every result row carries it. 1 to 128 characters of
+  // [A-Za-z0-9_-] (it names the run's result location); INVALID_ARGUMENT otherwise.
   string run_id = 1;
   // The full scenario, inline: the engine has no database, and a self-contained
   // request is what makes a run replayable from its metadata alone.

@@ -34,6 +34,7 @@ pub const GIT_SHA: &str = match option_env!("LENSYM_GIT_SHA") {
     None => "unknown",
 };
 pub const REMEMBERED_RUNS: usize = 1_000;
+pub const MAX_RUN_ID_LEN: usize = 128;
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
 /// Opens the result sink of a run, given its run_id.
@@ -103,8 +104,12 @@ impl<S: ResultSink + Send + 'static> Engine<S> {
 
     /// Refuses new runs and cancels every queued or running one.
     pub fn cancel_all(&self) {
-        self.inner.closing.store(true, Ordering::SeqCst);
-        let runs: Vec<_> = self.lock().by_id.values().cloned().collect();
+        let runs: Vec<_> = {
+            // Under the runs lock, so a racing StartRun either sees `closing` or is cancelled.
+            let runs = self.lock();
+            self.inner.closing.store(true, Ordering::SeqCst);
+            runs.by_id.values().cloned().collect()
+        };
         for run in runs {
             self.inner.cancel(&run);
         }
@@ -225,8 +230,16 @@ fn failure(message: String) -> Update {
 
 fn validate(req: &StartRunRequest) -> Result<(), Status> {
     let bad = |m: String| Err(Status::invalid_argument(m));
-    if req.run_id.is_empty() {
-        return bad("run_id is required".into());
+    // Run ids name sink locations (a directory for FileSink), so the charset is narrow.
+    let id = &req.run_id;
+    let id_ok = (1..=MAX_RUN_ID_LEN).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !id_ok {
+        return bad(format!(
+            "run_id must be 1..={MAX_RUN_ID_LEN} chars of [A-Za-z0-9_-]"
+        ));
     }
     if req.num_paths == 0 || req.num_paths > MAX_PATHS {
         return bad(format!("num_paths must be 1..={MAX_PATHS}"));
@@ -247,9 +260,6 @@ impl<S: ResultSink + Send + 'static> EngineService for Engine<S> {
         request: Request<StartRunRequest>,
     ) -> Result<Response<StartRunResponse>, Status> {
         let req = request.into_inner();
-        if self.inner.closing.load(Ordering::SeqCst) {
-            return Err(Status::unavailable("engine is shutting down"));
-        }
         validate(&req)?;
         let scenario = req.scenario.as_ref().expect("validated");
         let response = StartRunResponse {
@@ -259,6 +269,9 @@ impl<S: ResultSink + Send + 'static> EngineService for Engine<S> {
         };
         let run = {
             let mut runs = self.lock();
+            if self.inner.closing.load(Ordering::SeqCst) {
+                return Err(Status::unavailable("engine is shutting down"));
+            }
             if let Some(run) = runs.by_id.get(&req.run_id) {
                 return if run.request == req {
                     Ok(Response::new(run.response.clone()))
