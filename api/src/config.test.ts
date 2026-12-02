@@ -23,4 +23,5 @@ test("bad port", () => {
     expect(() => loadConfig({ ...env, LENSYM_API_PORT: port })).toThrow("LENSYM_API_PORT");
   }
   expect(loadConfig({ ...env, LENSYM_API_PORT: "8080" }).port).toBe(8080);
+  expect(loadConfig({ ...env, LENSYM_API_PORT: "" }).port).toBe(3000);
 });

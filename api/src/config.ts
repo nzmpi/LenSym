@@ -7,7 +7,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     if (!value) throw new Error(`${name} is required`);
     return value;
   };
-  const port = Number(env.LENSYM_API_PORT ?? "3000");
+  const port = Number(env.LENSYM_API_PORT || "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("LENSYM_API_PORT must be a port number");
   return {
     databaseUrl: required("DATABASE_URL"),
