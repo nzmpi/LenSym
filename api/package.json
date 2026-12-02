@@ -6,10 +6,18 @@
   "scripts": {
     "migrate": "node-pg-migrate up -m migrations",
     "migrate:create": "node-pg-migrate create -m migrations --migration-file-language sql",
-    "test:integration": "node --test integration/*.js"
+    "typecheck": "tsc",
+    "test": "vitest run --exclude \"integration/**\" --passWithNoTests",
+    "test:integration": "vitest run --dir integration"
   },
   "dependencies": {
     "node-pg-migrate": "9.0.0",
     "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/pg": "8.23.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
   }
 }

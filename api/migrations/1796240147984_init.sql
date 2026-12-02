@@ -10,7 +10,7 @@ CREATE TABLE scenario_versions (
   scenario_id text NOT NULL REFERENCES scenarios (id),
   version integer NOT NULL CHECK (version >= 1),
   -- Canonical ProtoJSON of lensym.v1.Scenario.
-  spec jsonb NOT NULL CHECK (jsonb_typeof(spec) = 'object' AND spec ->> 'name' = scenario_id),
+  spec jsonb NOT NULL CHECK (jsonb_typeof(spec) = 'object' AND (spec ->> 'name') IS NOT DISTINCT FROM scenario_id),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (scenario_id, version)
 );
