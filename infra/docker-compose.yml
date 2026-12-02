@@ -33,10 +33,14 @@ services:
       CLICKHOUSE_DB: lensym
       CLICKHOUSE_USER: lensym
       CLICKHOUSE_PASSWORD: lensym
+      # Non-empty: rerun initdb scripts on an existing volume.
+      CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS: ${CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS:-}
     ports:
       - "127.0.0.1:8123:8123"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
+      # Run only on an empty data volume; see README for applying schema changes.
+      - ./clickhouse/initdb:/docker-entrypoint-initdb.d:ro
     ulimits:
       nofile:
         soft: 262144
