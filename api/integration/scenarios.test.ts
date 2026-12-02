@@ -5,7 +5,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import pg from "pg";
 import { buildApp } from "../src/app.ts";
 import { migrate } from "../src/db/migrate.ts";
-import { addVersion, seedScenarios } from "../src/scenarios.ts";
+import { seedScenarios } from "../src/scenarios.ts";
 
 const adminUrl = process.env.DATABASE_URL;
 if (!adminUrl) throw new Error("DATABASE_URL is required");
@@ -53,9 +53,9 @@ test("versioning: create, get latest, get by version", async () => {
   const v1 = (await app.inject("/scenarios/price-crash/versions/1")).json();
   expect(v1).toMatchObject({ version: 1, spec: bundled });
 
-  // The file now differs from the latest version, so seeding adds it once.
-  expect(await seedScenarios(pool, dir)).toEqual(["price-crash@3"]);
+  // The file equals v1, so seeding does not replace the edit as latest.
   expect(await seedScenarios(pool, dir)).toEqual([]);
+  expect((await app.inject("/scenarios/price-crash")).json().version).toBe(2);
 });
 
 test("a new scenario starts at version 1", async () => {

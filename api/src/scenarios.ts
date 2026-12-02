@@ -25,7 +25,7 @@ export function canonicalScenario(json: unknown, name?: string) {
 }
 
 // Inserts `spec` as the next version in one transaction. With skipIfUnchanged, does nothing
-// (returns null) when it equals the latest version. A concurrent insert of the same version
+// (returns null) when any existing version equals it. A concurrent insert of the same version
 // fails on the primary key (23505).
 export async function addVersion(pool: pg.Pool, spec: Record<string, unknown>, skipIfUnchanged = false) {
   const name = spec.name as string;
@@ -33,16 +33,16 @@ export async function addVersion(pool: pg.Pool, spec: Record<string, unknown>, s
   try {
     await db.query("BEGIN");
     await db.query("INSERT INTO scenarios (id) VALUES ($1) ON CONFLICT DO NOTHING", [name]);
-    const { rows } = await db.query<{ version: number; same: boolean }>(
-      `SELECT version, spec = $2::jsonb AS same FROM scenario_versions
-       WHERE scenario_id = $1 ORDER BY version DESC LIMIT 1`,
+    const { rows } = await db.query<{ version: number | null; seen: boolean }>(
+      `SELECT max(version) AS version, coalesce(bool_or(spec = $2::jsonb), false) AS seen
+       FROM scenario_versions WHERE scenario_id = $1`,
       [name, JSON.stringify(spec)],
     );
-    if (skipIfUnchanged && rows[0]?.same) {
+    if (skipIfUnchanged && rows[0].seen) {
       await db.query("ROLLBACK");
       return null;
     }
-    const version = (rows[0]?.version ?? 0) + 1;
+    const version = (rows[0].version ?? 0) + 1;
     await db.query("INSERT INTO scenario_versions (scenario_id, version, spec) VALUES ($1, $2, $3)", [name, version, spec]);
     await db.query("COMMIT");
     return version;
@@ -54,7 +54,8 @@ export async function addVersion(pool: pg.Pool, spec: Record<string, unknown>, s
   }
 }
 
-// Adds each `*.json` in `dir` as a new version when it differs from the latest one, so restarts change nothing.
+// Adds each `*.json` in `dir` as a new version unless some version already equals it, so restarts change nothing
+// and never replace a user's edit as latest.
 // Throws on an invalid file. Returns the "name@version" it added.
 export async function seedScenarios(pool: pg.Pool, dir: URL) {
   const added: string[] = [];
