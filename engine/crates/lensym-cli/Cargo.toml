@@ -1,0 +1,16 @@
+[package]
+name = "lensym-cli"
+version = "0.1.0"
+edition.workspace = true
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "lensym"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "=4.6.10", features = ["derive"] }
+lensym-proto = { path = "../lensym-proto" }
+lensym-runner = { path = "../lensym-runner" }
+serde_json = "=1.0.154"
