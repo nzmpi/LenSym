@@ -1,6 +1,9 @@
 // Needs a PostgreSQL superuser at DATABASE_URL (e.g. the compose service); runs in a throwaway database.
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import pg from "pg";
 import { buildApp } from "../src/app.ts";
@@ -56,6 +59,19 @@ test("versioning: create, get latest, get by version", async () => {
   // The file equals v1, so seeding does not replace the edit as latest.
   expect(await seedScenarios(pool, dir)).toEqual([]);
   expect((await app.inject("/scenarios/price-crash")).json().version).toBe(2);
+});
+
+test("a file that differs from every version is seeded as max+1, once", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "lensym-seed-"));
+  try {
+    writeFileSync(join(tmp, "price-crash.json"), JSON.stringify({ ...bundled, horizonMs: "7200000" }));
+    const seedDir = pathToFileURL(tmp + "/");
+    expect(await seedScenarios(pool, seedDir)).toEqual(["price-crash@3"]);
+    expect(await seedScenarios(pool, seedDir)).toEqual([]);
+    expect((await app.inject("/scenarios/price-crash")).json()).toMatchObject({ version: 3, spec: { horizonMs: "7200000" } });
+  } finally {
+    rmSync(tmp, { recursive: true });
+  }
 });
 
 test("a new scenario starts at version 1", async () => {
