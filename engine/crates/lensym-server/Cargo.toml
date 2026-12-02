@@ -6,11 +6,15 @@ license = "MIT"
 publish = false
 
 [dependencies]
+bytes = { version = "=1.12.2", features = ["serde"] }
+clickhouse = "=0.15.3"
 lensym-engine = { path = "../lensym-engine" }
 lensym-proto = { path = "../lensym-proto" }
 lensym-runner = { path = "../lensym-runner" }
 lensym-sim = { path = "../lensym-sim" }
 prost = "=0.14.6"
+ruint = "=1.21.1"
+serde = { version = "=1.0.229", features = ["derive"] }
 sha2 = "=0.11.2"
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "signal", "sync"] }
 tokio-stream = "=0.1.19"
