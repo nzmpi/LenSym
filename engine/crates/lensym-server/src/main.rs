@@ -4,6 +4,7 @@
 //! rows go: `file` (default) writes run directories under `LENSYM_RESULTS_DIR` (default
 //! `./results`); `clickhouse` writes to the `lensym` database at `LENSYM_CLICKHOUSE_URL`
 //! as `LENSYM_CLICKHOUSE_USER` / `LENSYM_CLICKHOUSE_PASSWORD` (all three required).
+//! It also serves the standard `grpc.health.v1.Health` service.
 //! On SIGTERM or Ctrl-C it cancels all runs, finishes the running run's sink, and exits.
 
 use std::net::SocketAddr;
@@ -49,7 +50,10 @@ async fn serve<S: ResultSink + Send + 'static>(
 
     eprintln!("lensym-server {ENGINE_VERSION} ({GIT_SHA}) listening on {addr}, sink {sink_name}");
     let stopping = engine.clone();
+    // Standard grpc.health.v1 service; the overall ("") status is SERVING while the server is up.
+    let (_, health) = tonic_health::server::health_reporter();
     Server::builder()
+        .add_service(health)
         .add_service(EngineServiceServer::new(engine.clone()))
         .serve_with_shutdown(addr, async move {
             tokio::select! {

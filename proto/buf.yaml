@@ -4,6 +4,9 @@ modules:
 lint:
   use:
     - STANDARD
+  # Vendored upstream gRPC health protocol: its names are fixed by the spec.
+  ignore:
+    - grpc
 breaking:
   use:
     - FILE
