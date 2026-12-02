@@ -36,8 +36,8 @@ export function parseStart(body: unknown) {
   if (typeof b !== "object" || Array.isArray(b)) throw new BadRequest("body must be an object");
   const { scenarioId, scenarioVersion, seed, numPaths } = b;
   if (typeof scenarioId !== "string") throw new BadRequest("scenarioId must be a string");
-  if (scenarioVersion !== undefined && !(Number.isInteger(scenarioVersion) && (scenarioVersion as number) >= 1)) {
-    throw new BadRequest("scenarioVersion must be a positive integer");
+  if (scenarioVersion !== undefined && !(Number.isInteger(scenarioVersion) && (scenarioVersion as number) >= 1 && (scenarioVersion as number) <= 2147483647)) {
+    throw new BadRequest("scenarioVersion must be an integer from 1 to 2147483647");
   }
   if (typeof seed !== "string" || !/^\d{1,20}$/.test(seed) || BigInt(seed) > U64_MAX) {
     throw new BadRequest("seed must be a decimal string from 0 to 18446744073709551615");
@@ -217,12 +217,16 @@ export class Runs {
       let final: Run | undefined;
       while (!signal.aborted && !final) {
         try {
-          const run = await this.get(id);
+          let run = await this.get(id);
           if (!run || TERMINAL.has(run.status)) {
             final = run;
             break;
           }
-          if (run.status === "pending") await this.startOnEngine(id);
+          if (run.status === "pending") {
+            await this.startOnEngine(id);
+            // Re-read: a cancel recorded while StartRun was in flight saw "pending" and left it to us.
+            run = (await this.get(id)) ?? run;
+          }
           if (run.cancelRequestedAt) {
             await this.engine.cancelRun({ runId: id }, { timeoutMs: ENGINE_TIMEOUT_MS, signal }).catch((err) => {
               if (code(err) !== Code.NotFound) throw err;

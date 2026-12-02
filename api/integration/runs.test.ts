@@ -20,6 +20,8 @@ type Update = StreamProgressResponse["update"];
 // Per run, a queue of stream steps: an update, an error, or the end of the stream.
 class FakeEngine {
   startError?: ConnectError;
+  // Set to hold startRun until it resolves.
+  startGate?: Promise<void>;
   started: { runId: string; masterSeed: bigint; numPaths: number }[] = [];
   cancelled: string[] = [];
   private steps = new Map<string, (Update | Error | null)[]>();
@@ -33,6 +35,7 @@ class FakeEngine {
   }
 
   startRun = async (req: { runId: string; masterSeed: bigint; numPaths: number }) => {
+    await this.startGate;
     if (this.startError) throw this.startError;
     this.started.push(req);
     return { engineVersion: "0.1.0", gitSha: "abc123", scenarioHash: "a".repeat(64) };
@@ -253,9 +256,25 @@ test("after an API restart: running runs are followed, pending ones started agai
   await until(pending, "cancelled");
 });
 
+test("after an API restart: a cancel while the pending run's StartRun is in flight reaches the engine", async () => {
+  await pool.query("UPDATE runs SET status = 'failed', error = 'test', finished_at = now() WHERE status IN ('pending', 'running')");
+  const id = randomUUID();
+  await pool.query("INSERT INTO runs (id, scenario_id, scenario_version, seed, num_paths) VALUES ($1, 'price-crash', 1, 7, 3)", [id]);
+  let release!: () => void;
+  engine.startGate = new Promise((r) => (release = r));
+  expect(await app.runs.resume()).toBe(1);
+  await new Promise((r) => setTimeout(r, 100)); // the follower is now inside startRun
+  expect((await cancel(id)).statusCode).toBe(202);
+  release();
+  await vi.waitFor(() => expect(engine.cancelled).toEqual([id]));
+  engine.push(id, cancelled);
+  await until(id, "cancelled");
+});
+
 test("400, 404 on start", async () => {
   expect((await start({ seed: 42 })).statusCode).toBe(400);
   expect((await start({ numPaths: 1_000_001 })).statusCode).toBe(400);
   expect((await start({ scenarioId: "nope" })).statusCode).toBe(404);
   expect((await start({ scenarioVersion: 99 })).statusCode).toBe(404);
+  expect((await start({ scenarioVersion: 2 ** 31 })).statusCode).toBe(400);
 });

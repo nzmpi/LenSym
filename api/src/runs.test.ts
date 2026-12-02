@@ -14,6 +14,7 @@ test.each([
   [{ ...ok, scenarioId: 1 }],
   [{ ...ok, scenarioVersion: 0 }],
   [{ ...ok, scenarioVersion: 1.5 }],
+  [{ ...ok, scenarioVersion: 2 ** 31 }],
   [{ ...ok, seed: 1 }],
   [{ ...ok, seed: "18446744073709551616" }],
   [{ ...ok, seed: "-1" }],
