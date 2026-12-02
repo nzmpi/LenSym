@@ -1,0 +1,8 @@
+# Build context: engine/ and proto/ only.
+*
+!engine
+!proto
+**/target
+proto/gen
+proto/dist
+proto/node_modules

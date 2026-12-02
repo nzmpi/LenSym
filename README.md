@@ -31,7 +31,7 @@ Not every directory exists yet; they are added as the project is built.
 docker compose up
 ```
 
-This starts PostgreSQL 18 and ClickHouse 26.8, both bound to 127.0.0.1 only. Their credentials (user, password and database all `lensym`) are dev defaults committed in `infra/docker-compose.yml`; this is a local-only tool, so do not expose these ports or reuse the credentials anywhere else.
+This starts PostgreSQL 18 and ClickHouse 26.8, and builds (minutes the first time) and starts the gRPC engine on 127.0.0.1:50051. `docker compose up postgres clickhouse` starts only the databases. The engine image reports git SHA `unknown` unless you stamp it: `LENSYM_GIT_SHA=$(git rev-parse HEAD) docker compose build engine`. All ports are bound to 127.0.0.1 only. The database credentials (user, password and database all `lensym`) are dev defaults committed in `infra/docker-compose.yml`; this is a local-only tool, so do not expose these ports or reuse the credentials anywhere else.
 
 ## Credits
 
