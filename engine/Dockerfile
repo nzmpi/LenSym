@@ -7,12 +7,15 @@ WORKDIR /src
 COPY proto proto
 COPY engine engine
 WORKDIR /src/engine
-RUN cargo build --release --locked -p lensym-server
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/engine/target \
+    cargo build --release --locked -p lensym-server \
+ && cp target/release/lensym-server /usr/local/bin/
 
 FROM debian:trixie-slim
-RUN useradd --system --uid 10001 --create-home lensym \
+RUN useradd --system --uid 10001 lensym \
  && mkdir /results && chown lensym /results
-COPY --from=build /src/engine/target/release/lensym-server /usr/local/bin/lensym-server
+COPY --from=build /usr/local/bin/lensym-server /usr/local/bin/lensym-server
 USER lensym
 ENV LENSYM_ENGINE_ADDR=0.0.0.0:50051 LENSYM_RESULTS_DIR=/results
 EXPOSE 50051
