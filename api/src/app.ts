@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { HealthCheckResponse_ServingStatus } from "@lensym/proto/grpc/health/v1/health";
 import type { Clients } from "./clients.ts";
+import { scenarioRoutes } from "./scenarios.ts";
 
 const CHECK_TIMEOUT_MS = 3000;
 
@@ -41,6 +42,8 @@ export function buildApp(clients: Pick<Clients, "pg" | "clickhouse" | "engineHea
     reply.code(postgres === "ok" && clickhouse === "ok" ? 200 : 503);
     return { postgres, clickhouse, engine };
   });
+
+  scenarioRoutes(app, clients.pg);
 
   return app;
 }
