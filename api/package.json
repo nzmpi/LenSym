@@ -1,5 +1,15 @@
 {
   "name": "@lensym/api",
   "private": true,
-  "version": "0.0.0"
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "migrate": "node-pg-migrate up -m migrations",
+    "migrate:create": "node-pg-migrate create -m migrations --migration-file-language sql",
+    "test:integration": "node --test integration/*.js"
+  },
+  "dependencies": {
+    "node-pg-migrate": "9.0.0",
+    "pg": "8.23.1"
+  }
 }
