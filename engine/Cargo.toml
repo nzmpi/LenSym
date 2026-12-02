@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/lensym-aave",
+    "crates/lensym-cli",
     "crates/lensym-engine",
     "crates/lensym-market",
     "crates/lensym-math",
