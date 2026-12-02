@@ -30,6 +30,13 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await pool.end();
+  // pool.end() resolves before the sockets finish closing; dropping WITH (FORCE) then kills them mid-close
+  // and the pool, which no longer listens, reports an unhandled 57P01. Wait for them to go first.
+  for (let i = 0; i < 100; i++) {
+    const { rowCount } = await admin.query("SELECT 1 FROM pg_stat_activity WHERE datname = $1", [dbName]);
+    if (!rowCount) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
   await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
   await admin.end();
 });
