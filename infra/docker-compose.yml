@@ -1,5 +1,16 @@
 # Local-only dev stack. Credentials are dev defaults; ports bind to 127.0.0.1 only.
 services:
+  engine:
+    build:
+      context: ..
+      dockerfile: engine/Dockerfile
+      args:
+        LENSYM_GIT_SHA: ${LENSYM_GIT_SHA:-unknown}
+    ports:
+      - "127.0.0.1:50051:50051"
+    volumes:
+      - engine-results:/results
+
   postgres:
     image: postgres:18
     environment:
@@ -37,5 +48,6 @@ services:
       retries: 10
 
 volumes:
+  engine-results:
   postgres-data:
   clickhouse-data:
