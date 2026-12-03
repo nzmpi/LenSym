@@ -17,6 +17,32 @@ services:
     ports:
       - "127.0.0.1:50051:50051"
 
+  api:
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
+    environment:
+      DATABASE_URL: postgres://lensym:lensym@postgres:5432/lensym
+      LENSYM_CLICKHOUSE_URL: http://clickhouse:8123
+      LENSYM_CLICKHOUSE_USER: lensym
+      LENSYM_CLICKHOUSE_PASSWORD: lensym
+      LENSYM_ENGINE_URL: http://engine:50051
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      engine:
+        condition: service_started
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      # 503 (postgres or clickhouse down) makes fetch's res.ok false.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   postgres:
     image: postgres:18
     environment:

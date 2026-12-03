@@ -1,8 +1,14 @@
-# Build context: engine/ and proto/ only.
+# Build context: engine/, proto/, api/ and scenarios/, plus the npm workspace manifests.
 *
 !engine
 !proto
+!api
+!scenarios
+!package.json
+!package-lock.json
+!web/package.json
 **/target
+**/node_modules
 proto/gen
 proto/dist
-proto/node_modules
+api/.env
