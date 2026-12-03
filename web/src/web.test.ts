@@ -27,10 +27,12 @@ test("api errors carry the status and the API's message", async () => {
 test("requests go under /api with encoded params and a JSON body", async () => {
   const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response("{}", { status: 201 }));
   vi.stubGlobal("fetch", fetch);
-  await api.events("a/b", 3, { afterSeq: 99, limit: 100, kinds: ["OracleArrival", "LiquidationAttempt"] });
-  expect(fetch.mock.calls[0][0]).toBe("/api/runs/a%2Fb/paths/3/events?afterSeq=99&limit=100&kinds=OracleArrival%2CLiquidationAttempt");
+  await api.events("a/b", 3, { afterSeq: 99, limit: 100, kinds: ["oracleArrival", "liquidationAttempt"] });
+  expect(fetch.mock.calls[0][0]).toBe("/api/runs/a%2Fb/paths/3/events?afterSeq=99&limit=100&kinds=oracleArrival%2CliquidationAttempt");
+  await api.runs({ limit: 20, status: "completed" });
+  expect(fetch.mock.calls[1][0]).toBe("/api/runs?limit=20&status=completed");
   await api.startRun({ scenarioId: "price-crash", seed: "18446744073709551615", numPaths: 10 });
-  const [url, init] = fetch.mock.calls[1];
+  const [url, init] = fetch.mock.calls[2];
   expect(url).toBe("/api/runs");
   expect(init!.method).toBe("POST");
   expect(JSON.parse(init!.body as string).seed).toBe("18446744073709551615");

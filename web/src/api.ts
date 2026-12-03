@@ -70,10 +70,40 @@ export type Snapshot = {
   liquidatable_debt_usd: string;
   min_hf: string;
 };
+// Event oneof case names, as in the decoded JSON and the events `kinds` filter.
+export type EventKind =
+  | "priceStep"
+  | "heartbeat"
+  | "oracleArrival"
+  | "withdraw"
+  | "liquidationAttempt"
+  | "sendCapital"
+  | "capitalArrival"
+  | "takeSnapshot";
 export type LogEvent = { seq: number; time_ms: string; event: Record<string, unknown> };
 export type EventPage = { events: LogEvent[]; nextAfterSeq: number | null };
-// shortcut: shape assumed from the M7 design until the liquidations endpoint lands; adjust to the API PR.
-export type Liquidation = Record<string, unknown>;
+// One row of liquidations (infra/clickhouse/initdb/001_tables.sql); UInt64/UInt256 values are strings.
+export type Liquidation = {
+  time_ms: string;
+  liquidator: number;
+  borrower: number;
+  collateral: number;
+  debt: number;
+  debt_repaid: string;
+  collateral_seized: string;
+  protocol_fee: string;
+  bad_debt: boolean;
+  debt_repaid_usd: string;
+  collateral_seized_usd: string;
+};
+
+// "?a=1&b=2" from the defined values, or "".
+const query = (q: Record<string, string | number | undefined>) => {
+  const qs = new URLSearchParams(
+    Object.entries(q).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])),
+  ).toString();
+  return qs ? "?" + qs : "";
+};
 
 export const api = {
   health: () => request<Health>("/health"),
@@ -81,28 +111,27 @@ export const api = {
   scenario: (name: string, version?: number) =>
     request<ScenarioVersion>(version === undefined ? `/scenarios/${enc(name)}` : `/scenarios/${enc(name)}/versions/${version}`),
   createVersion: (name: string, spec: unknown) => post<{ name: string; version: number }>(`/scenarios/${enc(name)}/versions`, spec),
-  runs: () => request<Run[]>("/runs"),
+  // Newest first; pass the last page's nextBefore as `before` for the next page.
+  runs: (q: { limit?: number; before?: string; status?: RunStatus; scenario_id?: string } = {}) =>
+    request<{ runs: Run[]; nextBefore: string | null }>(`/runs${query(q)}`),
   startRun: (body: StartRun) => post<Run>("/runs", body),
   run: (id: string) => request<Run>(`/runs/${enc(id)}`),
   cancelRun: (id: string) => post<Run>(`/runs/${enc(id)}/cancel`),
   metrics: (id: string) => request<MetricQuantiles[]>(`/runs/${enc(id)}/metrics`),
   timeseries: (id: string, path: number) => request<Snapshot[]>(`/runs/${enc(id)}/paths/${path}/timeseries`),
-  events: (id: string, path: number, q: { afterSeq?: number; limit?: number; kinds?: string[] } = {}) => {
-    const p = new URLSearchParams();
-    if (q.afterSeq !== undefined) p.set("afterSeq", String(q.afterSeq));
-    if (q.limit !== undefined) p.set("limit", String(q.limit));
-    if (q.kinds?.length) p.set("kinds", q.kinds.join(","));
-    const qs = p.toString();
-    return request<EventPage>(`/runs/${enc(id)}/paths/${path}/events${qs ? "?" + qs : ""}`);
-  },
+  events: (id: string, path: number, q: { afterSeq?: number; limit?: number; kinds?: EventKind[] } = {}) =>
+    request<EventPage>(
+      `/runs/${enc(id)}/paths/${path}/events${query({ afterSeq: q.afterSeq, limit: q.limit, kinds: q.kinds?.length ? q.kinds.join(",") : undefined })}`,
+    ),
   liquidations: (id: string, path: number) => request<Liquidation[]>(`/runs/${enc(id)}/paths/${path}/liquidations`),
 };
 
 // Follows a run over SSE: `status` events carry the run, `progress` events the path count. EventSource
-// reconnects by itself; we close once the run is terminal, as the API asks. Returns a close function.
+// reconnects by itself; we close once the run is terminal, as the API asks. `connection(false, true)` means
+// it stopped for good (e.g. 404 for an unknown run) and will not reconnect. Returns a close function.
 export function followRun(
   id: string,
-  on: { status: (run: Run) => void; progress: (p: Progress) => void; connection?: (open: boolean) => void },
+  on: { status: (run: Run) => void; progress: (p: Progress) => void; connection?: (open: boolean, closed?: boolean) => void },
 ) {
   const es = new EventSource(`${API_BASE}/runs/${enc(id)}/events`);
   es.addEventListener("status", (e) => {
@@ -112,6 +141,6 @@ export function followRun(
   });
   es.addEventListener("progress", (e) => on.progress(JSON.parse((e as MessageEvent).data) as Progress));
   es.onopen = () => on.connection?.(true);
-  es.onerror = () => on.connection?.(false);
+  es.onerror = () => on.connection?.(false, es.readyState === EventSource.CLOSED);
   return () => es.close();
 }
