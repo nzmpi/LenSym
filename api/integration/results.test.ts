@@ -72,11 +72,16 @@ beforeAll(async () => {
     run_id, path, time_ms, reserves: [reserve], prices: [{ true_price: "1", on_chain_price: "2", error_bps: -5, staleness_ms: 3 }],
     hf_buckets: [{ accounts: 1, debt_usd: BIG }], liquidatable_debt_usd: "0", min_hf: BIG,
   });
+  const liq = (run_id: string, path: number, time_ms: number, liquidator: number) => ({
+    run_id, path, time_ms, liquidator, borrower: 1, collateral: 0, debt: 1, debt_repaid: BIG, collateral_seized: "2", protocol_fee: "3",
+    bad_debt: true, debt_repaid_usd: "4", collateral_seized_usd: "5",
+  });
+  await ch.insert({ table: "liquidations", format: "JSONEachRow", values: [liq(done, 0, 30, 1), liq(done, 0, 20, 0), liq(done, 1, 5, 0), liq(other, 0, 1, 0)] });
   await ch.insert({ table: "path_timeseries", format: "JSONEachRow", values: [snap(0, 20), snap(0, 10), snap(1, 10), snap(0, 10, other)] });
 });
 
 afterAll(async () => {
-  for (const t of ["events", "path_timeseries"]) {
+  for (const t of ["events", "path_timeseries", "liquidations"]) {
     await ch.command({ query: `DELETE FROM ${t} WHERE run_id IN ({a:String}, {b:String}, {c:String})`, query_params: { a: done, b: running, c: other }, clickhouse_settings: { mutations_sync: "2" } });
   }
   await ch.close();
@@ -128,6 +133,48 @@ test("events: decoded to JSON and paged by seq", async () => {
   expect(p3.events.map((e: { seq: number }) => e.seq)).toEqual([4]);
   expect(p3.nextAfterSeq).toBeNull();
   expect((await get(`/runs/${done}/paths/1/events`)).json().events).toEqual([{ seq: 0, time_ms: "0", event: { heartbeat: { asset: 9 } } }]);
+});
+
+test("events: kinds filter is server-side, so pages stay full", async () => {
+  const p1 = (await get(`/runs/${done}/paths/0/events?kinds=heartbeat,withdraw&limit=1`)).json();
+  expect(p1.events.map((e: { seq: number }) => e.seq)).toEqual([1]);
+  expect(p1.nextAfterSeq).toBe(1);
+  const p2 = (await get(`/runs/${done}/paths/0/events?kinds=heartbeat,withdraw&limit=1&afterSeq=1`)).json();
+  expect(p2.events).toEqual([{ seq: 4, time_ms: "40", event: { withdraw: { index: 3 } } }]);
+  expect((await get(`/runs/${done}/paths/0/events?kinds=sendCapital`)).json()).toEqual({ events: [], nextAfterSeq: null });
+  // Everything but price steps and snapshots, the UI default.
+  const ui = (await get(`/runs/${done}/paths/0/events?kinds=heartbeat,oracleArrival,withdraw,liquidationAttempt,sendCapital,capitalArrival`)).json();
+  expect(ui.events.map((e: { seq: number }) => e.seq)).toEqual([1, 2, 4]);
+  for (const k of ["", "nope", "heartbeat,", "price_step"]) expect((await get(`/runs/${done}/paths/0/events?kinds=${k}`)).statusCode, k).toBe(400);
+});
+
+test("liquidations: ordered by time, this run and path, exact values; same 404/409/400 rules", async () => {
+  const rows = (await get(`/runs/${done}/paths/0/liquidations`)).json();
+  expect(rows.map((r: { time_ms: string }) => r.time_ms)).toEqual(["20", "30"]);
+  expect(rows[0]).not.toHaveProperty("run_id");
+  expect(rows[0]).toMatchObject({ liquidator: 0, bad_debt: true, debt_repaid: BIG, debt_repaid_usd: "4" });
+  expect((await get(`/runs/${done}/paths/1/liquidations`)).json()).toHaveLength(1);
+  expect((await get(`/runs/${done}/paths/2/liquidations`)).statusCode).toBe(404);
+  expect((await get(`/runs/nope/paths/0/liquidations`)).statusCode).toBe(404);
+  expect((await get(`/runs/${running}/paths/0/liquidations`)).statusCode).toBe(409);
+  expect((await get(`/runs/${done}/paths/x/liquidations`)).statusCode).toBe(400);
+});
+
+test("GET /runs: newest first, keyset-paged, filtered", async () => {
+  const ids = (r: { runs: { id: string }[] }) => r.runs.map((x) => x.id);
+  const all = (await get("/runs")).json();
+  expect(ids(all)).toEqual([other, running, done]);
+  expect(all.nextBefore).toBeNull();
+  expect(all.runs[2]).toEqual((await get(`/runs/${done}`)).json());
+  const p1 = (await get("/runs?limit=2")).json();
+  expect(ids(p1)).toEqual([other, running]);
+  const p2 = (await get(`/runs?limit=2&before=${p1.nextBefore}`)).json();
+  expect(ids(p2)).toEqual([done]);
+  expect(p2.nextBefore).toBeNull();
+  expect(ids((await get("/runs?status=running")).json())).toEqual([running]);
+  expect(ids((await get("/runs?scenario_id=nope")).json())).toEqual([]);
+  expect(ids((await get("/runs?status=completed&scenario_id=price-crash")).json())).toEqual([other, done]);
+  for (const q of ["limit=0", "limit=201", "limit=x", "status=bogus"]) expect((await get(`/runs?${q}`)).statusCode, q).toBe(400);
 });
 
 test("bad input: 400 for bad path / paging, 404 for a path outside the run", async () => {

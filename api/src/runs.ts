@@ -15,6 +15,7 @@ const RETRY_MIN_MS = 500;
 const RETRY_MAX_MS = 30_000;
 const HEARTBEAT_MS = 15_000;
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
+const STATUSES = new Set(["pending", "running", ...TERMINAL]);
 
 const COLS = `id, scenario_id AS "scenarioId", scenario_version AS "scenarioVersion", seed::text AS seed,
   num_paths AS "numPaths", status, engine_version AS "engineVersion", git_sha AS "gitSha",
@@ -77,6 +78,19 @@ export class Runs {
   async get(id: string) {
     const { rows } = await this.pool.query<Run>(`SELECT ${COLS} FROM runs WHERE id = $1`, [id]);
     return rows[0];
+  }
+
+  // Newest first, keyset-paged: `before` is the id of the last run seen. Fetches one extra row to know if more follow.
+  async list(o: { limit: number; before?: string; status?: string; scenarioId?: string }) {
+    const { rows } = await this.pool.query<Run>(
+      `SELECT ${COLS} FROM runs
+       WHERE ($1::text IS NULL OR status = $1) AND ($2::text IS NULL OR scenario_id = $2)
+         AND ($3::text IS NULL OR (created_at, id) < (SELECT created_at, id FROM runs WHERE id = $3))
+       ORDER BY created_at DESC, id DESC LIMIT $4`,
+      [o.status ?? null, o.scenarioId ?? null, o.before ?? null, o.limit + 1],
+    );
+    const runs = rows.slice(0, o.limit);
+    return { runs, nextBefore: rows.length > o.limit ? runs[runs.length - 1].id : null };
   }
 
   // Inserts a pending run and starts it on the engine. Fails fast: an engine error marks the run failed.
@@ -284,6 +298,18 @@ export function runRoutes(app: FastifyInstance, runs: Runs) {
     if (res.status === 404) return reply.code(404).send({ error: "scenario version not found" });
     if (res.status === 201) return reply.code(201).send(res.run);
     return reply.code(res.status).send({ error: res.run?.error, run: res.run });
+  });
+
+  // ?limit=1..200 (default 50), ?before=<run id> (an unknown id gives an empty page), ?status=, ?scenario_id=.
+  // shortcut: no index on created_at, so this sorts the table; add one when runs reach the tens of thousands.
+  app.get<{ Querystring: { limit?: string; before?: string; status?: string; scenario_id?: string } }>("/runs", async (req, reply) => {
+    const { limit: l, before, status, scenario_id: scenarioId } = req.query;
+    const limit = l === undefined ? 50 : typeof l === "string" && /^\d{1,3}$/.test(l) ? Number(l) : 0;
+    const bad = [before, status, scenarioId].some((v) => v !== undefined && typeof v !== "string");
+    if (limit < 1 || limit > 200 || bad || (status !== undefined && !STATUSES.has(status))) {
+      return reply.code(400).send({ error: `limit must be an integer from 1 to 200 and status one of ${[...STATUSES].join(", ")}` });
+    }
+    return runs.list({ limit, before, status, scenarioId });
   });
 
   app.get<{ Params: { id: string } }>("/runs/:id", async (req, reply) => {
