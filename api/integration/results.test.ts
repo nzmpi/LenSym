@@ -1,0 +1,143 @@
+// Needs a PostgreSQL superuser at DATABASE_URL and ClickHouse (LENSYM_CLICKHOUSE_*) with the lensym schema.
+// Postgres runs in a throwaway database; ClickHouse rows use random run ids and are deleted afterwards.
+import { randomUUID } from "node:crypto";
+import { create, toBinary } from "@bufbuild/protobuf";
+import { createClient as createClickHouse } from "@clickhouse/client";
+import { EventSchema } from "@lensym/proto/event";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import pg from "pg";
+import { buildApp } from "../src/app.ts";
+import { migrate } from "../src/db/migrate.ts";
+import { seedScenarios } from "../src/scenarios.ts";
+
+const adminUrl = process.env.DATABASE_URL;
+if (!adminUrl) throw new Error("DATABASE_URL is required");
+const dbName = `lensym_test_${randomUUID().replaceAll("-", "")}`;
+const url = new URL(adminUrl);
+url.pathname = `/${dbName}`;
+
+const admin = new pg.Client(adminUrl);
+const pool = new pg.Pool({ connectionString: url.toString() });
+const ch = createClickHouse({
+  url: process.env.LENSYM_CLICKHOUSE_URL,
+  username: process.env.LENSYM_CLICKHOUSE_USER,
+  password: process.env.LENSYM_CLICKHOUSE_PASSWORD,
+  database: "lensym",
+  clickhouse_settings: { output_format_json_quote_64bit_integers: 1 },
+});
+const app = buildApp({ pg: pool, clickhouse: ch, engine: {} } as never, { logger: false });
+
+const done = randomUUID();
+const running = randomUUID();
+const other = randomUUID();
+const BIG = (2n ** 256n - 1n).toString();
+const metrics = [{ name: "deficit_usd", min: "0", p50: "1", p90: "2", p95: "3", p99: "4", max: "5" }];
+
+const evt = (kind: object) => Buffer.from(toBinary(EventSchema, create(EventSchema, { kind: kind as never }))).toString("hex");
+
+beforeAll(async () => {
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${dbName}`);
+  await migrate(url.toString());
+  await seedScenarios(pool, new URL("../../scenarios/", import.meta.url));
+  for (const [id, status] of [[done, "completed"], [running, "running"], [other, "completed"]]) {
+    const c = status === "completed";
+    await pool.query(
+      `INSERT INTO runs (id, scenario_id, scenario_version, seed, num_paths, status, started_at, engine_version, git_sha, scenario_hash,
+         finished_at, result_hash, rows_written, metrics)
+       VALUES ($1, 'price-crash', 1, 1, 2, $2, now(), 'v', 'g', $3, $4, $5, $6, $7)`,
+      [id, status, "a".repeat(64), c ? new Date() : null, c ? "b".repeat(64) : null, c ? 1 : null, c ? JSON.stringify(metrics) : null],
+    );
+  }
+  // Path 0 of `done`: 5 events (one with bytes that are not valid UTF-8), 2 snapshots. Path 1 and run `other` get one event each.
+  const ev = (run: string, path: number, seq: number, kind: object) => ({ run_id: run, path, seq, time_ms: seq * 10, event: evt(kind) });
+  // JSON inserts would UTF-8 encode raw bytes, so insert them through unhex().
+  const rows = [
+    ev(done, 0, 0, { case: "priceStep", value: { asset: 1, seed: 2n ** 64n - 1n } }),
+    ev(done, 0, 1, { case: "heartbeat", value: { asset: 0 } }),
+    ev(done, 0, 2, { case: "oracleArrival", value: { asset: 0, seq: 1n, publishedAt: 5n, price: new Uint8Array([0xff, 0xfe, 0x80]) } }),
+    ev(done, 0, 3, { case: "takeSnapshot", value: {} }),
+    ev(done, 0, 4, { case: "withdraw", value: { index: 3 } }),
+    ev(done, 1, 0, { case: "heartbeat", value: { asset: 9 } }),
+    ev(other, 0, 0, { case: "heartbeat", value: { asset: 7 } }),
+  ];
+  for (const r of rows) {
+    await ch.command({
+      query: "INSERT INTO events SELECT {run_id:String}, {path:UInt32}, {seq:UInt32}, {time_ms:UInt64}, unhex({event:String})",
+      query_params: r,
+    });
+  }
+  const reserve = { supplied: BIG, debt: "2", cash: "3", utilisation: "4", liquidity_rate: "5", variable_borrow_rate: "6", deficit: "7", treasury_accrued: "8", treasury_fees: "9" };
+  const snap = (path: number, time_ms: number, run_id = done) => ({
+    run_id, path, time_ms, reserves: [reserve], prices: [{ true_price: "1", on_chain_price: "2", error_bps: -5, staleness_ms: 3 }],
+    hf_buckets: [{ accounts: 1, debt_usd: BIG }], liquidatable_debt_usd: "0", min_hf: BIG,
+  });
+  await ch.insert({ table: "path_timeseries", format: "JSONEachRow", values: [snap(0, 20), snap(0, 10), snap(1, 10), snap(0, 10, other)] });
+});
+
+afterAll(async () => {
+  for (const t of ["events", "path_timeseries"]) {
+    await ch.command({ query: `DELETE FROM ${t} WHERE run_id IN ({a:String}, {b:String}, {c:String})`, query_params: { a: done, b: running, c: other }, clickhouse_settings: { mutations_sync: "2" } });
+  }
+  await ch.close();
+  await app.close();
+  await pool.end();
+  // pool.end() resolves before the sockets finish closing; dropping WITH (FORCE) then kills them mid-close
+  // and the pool, which no longer listens, reports an unhandled 57P01. Wait for them to go first.
+  for (let i = 0; i < 100; i++) {
+    const { rowCount } = await admin.query("SELECT 1 FROM pg_stat_activity WHERE datname = $1", [dbName]);
+    if (!rowCount) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+  await admin.end();
+});
+
+const get = (u: string) => app.inject(u);
+
+test("metrics: Postgres quantiles; 404 unknown run, 409 not completed", async () => {
+  expect((await get(`/runs/${done}/metrics`)).json()).toEqual(metrics);
+  expect((await get("/runs/nope/metrics")).statusCode).toBe(404);
+  const res = await get(`/runs/${running}/metrics`);
+  expect(res.statusCode).toBe(409);
+  for (const p of ["paths/0/timeseries", "paths/0/events"]) expect((await get(`/runs/${running}/${p}`)).statusCode).toBe(409);
+});
+
+test("timeseries: ordered by time, only this run and path, UInt256 as exact strings", async () => {
+  const rows = (await get(`/runs/${done}/paths/0/timeseries`)).json();
+  expect(rows.map((r: { time_ms: string }) => r.time_ms)).toEqual(["10", "20"]);
+  expect(rows[0]).not.toHaveProperty("run_id");
+  expect(rows[0].min_hf).toBe(BIG);
+  expect(rows[0].reserves[0].supplied).toBe(BIG);
+  expect(rows[0].hf_buckets[0].debt_usd).toBe(BIG);
+  expect(rows[0].prices[0]).toEqual({ true_price: "1", on_chain_price: "2", error_bps: "-5", staleness_ms: "3" });
+  expect((await get(`/runs/${done}/paths/1/timeseries`)).json()).toHaveLength(1);
+});
+
+test("events: decoded to JSON and paged by seq", async () => {
+  const p1 = (await get(`/runs/${done}/paths/0/events?limit=2`)).json();
+  expect(p1.events).toEqual([
+    { seq: 0, time_ms: "0", event: { priceStep: { asset: 1, seed: String(2n ** 64n - 1n) } } },
+    { seq: 1, time_ms: "10", event: { heartbeat: { asset: 0 } } },
+  ]);
+  expect(p1.nextAfterSeq).toBe(1);
+  const p2 = (await get(`/runs/${done}/paths/0/events?limit=2&afterSeq=1`)).json();
+  expect(p2.events[0]).toEqual({ seq: 2, time_ms: "20", event: { oracleArrival: { asset: 0, seq: "1", publishedAt: "5", price: "//6A" } } });
+  expect(p2.events[1].event).toEqual({ takeSnapshot: {} });
+  const p3 = (await get(`/runs/${done}/paths/0/events?limit=2&afterSeq=3`)).json();
+  expect(p3.events.map((e: { seq: number }) => e.seq)).toEqual([4]);
+  expect(p3.nextAfterSeq).toBeNull();
+  expect((await get(`/runs/${done}/paths/1/events`)).json().events).toEqual([{ seq: 0, time_ms: "0", event: { heartbeat: { asset: 9 } } }]);
+});
+
+test("bad input: 400 for bad path / paging, 404 for a path outside the run", async () => {
+  for (const u of ["paths/x/events", "paths/0/events?limit=0", "paths/0/events?limit=1001", "paths/0/events?afterSeq=-2", "paths/4294967296/timeseries"]) {
+    expect((await get(`/runs/${done}/${u}`)).statusCode, u).toBe(400);
+  }
+  expect((await get(`/runs/${done}/paths/2/events`)).statusCode).toBe(404);
+});
+
+test("run_id is a bound parameter", async () => {
+  // Not a run: rejected by Postgres lookup before ClickHouse, and a quote in the id never reaches SQL text.
+  expect((await get(`/runs/${encodeURIComponent("x' OR 1=1 --")}/paths/0/events`)).statusCode).toBe(404);
+});
