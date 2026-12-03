@@ -12,6 +12,17 @@ export function parseU32(s: unknown) {
   return typeof s === "string" && /^\d{1,10}$/.test(s) && Number(s) <= U32_MAX ? Number(s) : undefined;
 }
 
+// Event oneof case name (as in the decoded JSON) -> field number. prost writes an Event as one tag byte
+// ((field << 3) | 2), so the first byte of the stored event tells its kind without decoding.
+const KIND_FIELDS = new Map(EventSchema.oneofs[0].fields.map((f) => [f.localName, f.number]));
+
+// "priceStep,takeSnapshot" -> field numbers; undefined if empty or any name is unknown.
+export function parseKinds(s: unknown) {
+  if (typeof s !== "string") return undefined;
+  const nums = s.split(",").map((k) => KIND_FIELDS.get(k));
+  return nums.every((n) => n !== undefined) ? (nums as number[]) : undefined;
+}
+
 // Read-only results of completed runs. Metrics come from Postgres; the rest from ClickHouse.
 export function resultRoutes(app: FastifyInstance, runs: Runs, ch: Clients["clickhouse"]) {
   // 404 unknown run (or path outside the run), 409 run not completed, 400 bad input; undefined when the reply was sent.
@@ -45,9 +56,24 @@ export function resultRoutes(app: FastifyInstance, runs: Runs, ch: Clients["clic
     return rs.json();
   });
 
+  // One row per liquidation, ordered by time. UInt256 values are strings.
+  // shortcut: not paginated (bounded by liquidators x borrowers); paginate by time_ms if a path can hold many thousands.
+  app.get<{ Params: { id: string; path: string } }>("/runs/:id/paths/:path/liquidations", async (req, reply) => {
+    const g = await gate(reply, req.params.id, req.params.path);
+    if (!g) return;
+    const rs = await ch.query({
+      query: `SELECT * EXCEPT (run_id, path) FROM liquidations WHERE run_id = {run:String} AND path = {path:UInt32}
+              ORDER BY time_ms, liquidator, borrower`,
+      query_params: { run: req.params.id, path: g.path },
+      format: "JSONEachRow",
+    });
+    return rs.json();
+  });
+
   // Event log, decoded to JSON, keyset-paginated: ?afterSeq=<last seq seen>&limit=<1..MAX_EVENTS>.
-  // nextAfterSeq is set when more may follow.
-  app.get<{ Params: { id: string; path: string }; Querystring: { afterSeq?: string; limit?: string } }>(
+  // ?kinds=a,b keeps only those event kinds (an include list; default all). It filters in ClickHouse, so a page
+  // still holds up to `limit` matching events. nextAfterSeq is set when more may follow.
+  app.get<{ Params: { id: string; path: string }; Querystring: { afterSeq?: string; limit?: string; kinds?: string } }>(
     "/runs/:id/paths/:path/events",
     async (req, reply) => {
       const after = req.query.afterSeq === undefined ? -1 : parseU32(req.query.afterSeq);
@@ -55,20 +81,25 @@ export function resultRoutes(app: FastifyInstance, runs: Runs, ch: Clients["clic
       if (after === undefined || limit === undefined || limit < 1 || limit > MAX_EVENTS) {
         return reply.code(400).send({ error: `afterSeq must be a u32 and limit an integer from 1 to ${MAX_EVENTS}` });
       }
+      const kinds = req.query.kinds === undefined ? undefined : parseKinds(req.query.kinds);
+      if (req.query.kinds !== undefined && !kinds) {
+        return reply.code(400).send({ error: `kinds must be a comma-separated list of: ${[...KIND_FIELDS.keys()].join(", ")}` });
+      }
       const g = await gate(reply, req.params.id, req.params.path);
       if (!g) return;
-      // hex(): the column holds raw bytes, which JSON output would mangle.
+      // hex(): the column holds raw bytes, which JSON output would mangle. Not aliased `event`: that would shadow the column in WHERE.
       const rs = await ch.query({
-        query: `SELECT seq, time_ms, hex(event) AS event FROM events
-                WHERE run_id = {run:String} AND path = {path:UInt32} AND seq > {after:Int64} ORDER BY seq LIMIT {limit:UInt32}`,
-        query_params: { run: req.params.id, path: g.path, after, limit },
+        query: `SELECT seq, time_ms, hex(event) AS event_hex FROM events
+                WHERE run_id = {run:String} AND path = {path:UInt32} AND seq > {after:Int64}
+                  AND ({filter:UInt8} = 0 OR intDiv(reinterpretAsUInt8(event), 8) IN {kinds:Array(UInt8)}) ORDER BY seq LIMIT {limit:UInt32}`,
+        query_params: { run: req.params.id, path: g.path, after, limit, filter: kinds ? 1 : 0, kinds: kinds ?? [] },
         format: "JSONEachRow",
       });
-      const rows = await rs.json<{ seq: number; time_ms: string; event: string }>();
+      const rows = await rs.json<{ seq: number; time_ms: string; event_hex: string }>();
       const events = rows.map((r) => ({
         seq: r.seq,
         time_ms: r.time_ms,
-        event: toJson(EventSchema, fromBinary(EventSchema, Buffer.from(r.event, "hex")), { alwaysEmitImplicit: true }),
+        event: toJson(EventSchema, fromBinary(EventSchema, Buffer.from(r.event_hex, "hex")), { alwaysEmitImplicit: true }),
       }));
       return { events, nextAfterSeq: events.length === limit ? events[events.length - 1].seq : null };
     },
