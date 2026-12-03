@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { HealthCheckResponse_ServingStatus } from "@lensym/proto/grpc/health/v1/health";
 import type { Clients } from "./clients.ts";
+import { resultRoutes } from "./results.ts";
 import { Runs, runRoutes } from "./runs.ts";
 import { scenarioRoutes } from "./scenarios.ts";
 
@@ -57,6 +58,7 @@ export function buildApp(clients: Pick<Clients, "pg" | "clickhouse" | "engine" |
   // Before the server closes: open SSE streams would otherwise keep it waiting.
   app.addHook("preClose", async () => runs.close());
   runRoutes(app, runs);
+  resultRoutes(app, runs, clients.clickhouse);
 
   return app;
 }
