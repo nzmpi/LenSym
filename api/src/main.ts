@@ -8,7 +8,7 @@ const config = loadConfig(process.env);
 await migrate(config.databaseUrl);
 
 const clients = createClients(config);
-// shortcut: reads scenarios/ from the repo checkout; make the dir configurable when the API is packaged.
+// shortcut: reads scenarios/ relative to the source tree (the image keeps the repo layout); make it configurable if that changes.
 const seeded = await seedScenarios(clients.pg, new URL("../../scenarios/", import.meta.url));
 const app = buildApp(clients);
 app.log.info({ seeded }, "bundled scenarios seeded");

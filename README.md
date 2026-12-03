@@ -31,11 +31,13 @@ Not every directory exists yet; they are added as the project is built.
 docker compose up
 ```
 
-This starts PostgreSQL 18 and ClickHouse 26.8, and builds (minutes the first time) and starts the gRPC engine on 127.0.0.1:50051. `docker compose up postgres clickhouse` starts only the databases. The engine image reports git SHA `unknown` unless you stamp it: `LENSYM_GIT_SHA=$(git rev-parse HEAD) docker compose build engine`. All ports are bound to 127.0.0.1 only. The database credentials (user, password and database all `lensym`) are dev defaults committed in `infra/docker-compose.yml`; this is a local-only tool, so do not expose these ports or reuse the credentials anywhere else.
+This starts PostgreSQL 18 and ClickHouse 26.8, and builds (minutes the first time) and starts the gRPC engine on 127.0.0.1:50051 and the API on 127.0.0.1:3000 (see API below). `docker compose up postgres clickhouse` starts only the databases. The engine image reports git SHA `unknown` unless you stamp it: `LENSYM_GIT_SHA=$(git rev-parse HEAD) docker compose build engine`. All ports are bound to 127.0.0.1 only. The database credentials (user, password and database all `lensym`) are dev defaults committed in `infra/docker-compose.yml`; this is a local-only tool, so do not expose these ports or reuse the credentials anywhere else.
 
 The ClickHouse tables are created from `infra/clickhouse/initdb/*.sql`, which the image runs only when its data volume is empty. To apply a schema change to an existing setup, run `docker compose down -v` (this deletes all local PostgreSQL and ClickHouse data). Starting ClickHouse once with `CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS=1` reruns every file: it creates new tables and applies new idempotent files (e.g. `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`), but it does not change tables that already exist through their `CREATE TABLE IF NOT EXISTS`.
 
 ### API
+
+In compose the `api` service (image built from `api/Dockerfile`, runs as the non-root `node` user) waits for healthy databases, migrates, seeds the bundled scenarios and listens on 0.0.0.0:3000 inside the container, published on 127.0.0.1 only; its healthcheck is `/health`. To run it from source instead: `docker compose up postgres clickhouse engine`, then:
 
 `npm start -w api` runs the API from source (no build step) on `LENSYM_API_HOST:LENSYM_API_PORT` (default 127.0.0.1:3000). It reads `api/.env` if present: `cp api/.env.example api/.env` has the compose dev values. It applies PostgreSQL migrations at boot and exits if they fail or a required variable is missing. The engine is at `LENSYM_ENGINE_URL` (default `http://127.0.0.1:50051`). `GET /health` reports `postgres`, `clickhouse` and `engine` as `ok` or `error`; it returns 503 only when PostgreSQL or ClickHouse is down.
 
