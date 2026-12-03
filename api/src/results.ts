@@ -67,8 +67,8 @@ export function resultRoutes(app: FastifyInstance, runs: Runs, ch: Clients["clic
       const rows = await rs.json<{ seq: number; time_ms: string; event: string }>();
       const events = rows.map((r) => ({
         seq: r.seq,
-        timeMs: r.time_ms,
-        event: toJson(EventSchema, fromBinary(EventSchema, Buffer.from(r.event, "hex"))),
+        time_ms: r.time_ms,
+        event: toJson(EventSchema, fromBinary(EventSchema, Buffer.from(r.event, "hex")), { alwaysEmitImplicit: true }),
       }));
       return { events, nextAfterSeq: events.length === limit ? events[events.length - 1].seq : null };
     },

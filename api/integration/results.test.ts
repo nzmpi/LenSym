@@ -117,17 +117,17 @@ test("timeseries: ordered by time, only this run and path, UInt256 as exact stri
 test("events: decoded to JSON and paged by seq", async () => {
   const p1 = (await get(`/runs/${done}/paths/0/events?limit=2`)).json();
   expect(p1.events).toEqual([
-    { seq: 0, timeMs: "0", event: { priceStep: { asset: 1, seed: String(2n ** 64n - 1n) } } },
-    { seq: 1, timeMs: "10", event: { heartbeat: {} } },
+    { seq: 0, time_ms: "0", event: { priceStep: { asset: 1, seed: String(2n ** 64n - 1n) } } },
+    { seq: 1, time_ms: "10", event: { heartbeat: { asset: 0 } } },
   ]);
   expect(p1.nextAfterSeq).toBe(1);
   const p2 = (await get(`/runs/${done}/paths/0/events?limit=2&afterSeq=1`)).json();
-  expect(p2.events[0]).toEqual({ seq: 2, timeMs: "20", event: { oracleArrival: { seq: "1", publishedAt: "5", price: "//6A" } } });
+  expect(p2.events[0]).toEqual({ seq: 2, time_ms: "20", event: { oracleArrival: { asset: 0, seq: "1", publishedAt: "5", price: "//6A" } } });
   expect(p2.events[1].event).toEqual({ takeSnapshot: {} });
   const p3 = (await get(`/runs/${done}/paths/0/events?limit=2&afterSeq=3`)).json();
   expect(p3.events.map((e: { seq: number }) => e.seq)).toEqual([4]);
   expect(p3.nextAfterSeq).toBeNull();
-  expect((await get(`/runs/${done}/paths/1/events`)).json().events).toEqual([{ seq: 0, timeMs: "0", event: { heartbeat: { asset: 9 } } }]);
+  expect((await get(`/runs/${done}/paths/1/events`)).json().events).toEqual([{ seq: 0, time_ms: "0", event: { heartbeat: { asset: 9 } } }]);
 });
 
 test("bad input: 400 for bad path / paging, 404 for a path outside the run", async () => {
