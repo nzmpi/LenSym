@@ -1,7 +1,11 @@
 use prost::Message as _;
 
 const PROTO_ROOT: &str = "../../../proto";
-const FILES: &[&str] = &["lensym/v1/scenario.proto", "lensym/v1/engine.proto"];
+const FILES: &[&str] = &[
+    "lensym/v1/scenario.proto",
+    "lensym/v1/engine.proto",
+    "lensym/v1/event.proto",
+];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // protox parses the .proto files in pure Rust, so no protoc install is needed.

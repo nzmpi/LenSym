@@ -67,94 +67,13 @@ fn invalid(field: &'static str, reason: impl ToString) -> ScenarioError {
     }
 }
 
-/// An event of a path. Its prost encoding is the event-log format.
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct Event {
-    #[prost(oneof = "Kind", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
-    pub kind: Option<Kind>,
-}
-
-#[derive(Clone, PartialEq, prost::Oneof)]
-pub enum Kind {
-    /// The asset's next true-price point; `seed` feeds its RNG.
-    #[prost(message, tag = "1")]
-    PriceStep(PriceStep),
-    #[prost(message, tag = "2")]
-    Heartbeat(Heartbeat),
-    #[prost(message, tag = "3")]
-    OracleArrival(OracleArrival),
-    #[prost(message, tag = "4")]
-    Withdraw(Withdraw),
-    #[prost(message, tag = "5")]
-    LiquidationAttempt(LiquidationAttempt),
-    /// A liquidator's `bridged_capital` leaving over the bridge (t = 0).
-    #[prost(message, tag = "6")]
-    SendCapital(SendCapital),
-    #[prost(message, tag = "7")]
-    CapitalArrival(CapitalArrival),
-    #[prost(message, tag = "8")]
-    TakeSnapshot(TakeSnapshot),
-}
-
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct PriceStep {
-    #[prost(uint32, tag = "1")]
-    pub asset: u32,
-    #[prost(uint64, tag = "2")]
-    pub seed: u64,
-}
-
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct Heartbeat {
-    #[prost(uint32, tag = "1")]
-    pub asset: u32,
-}
-
-/// An oracle update becoming visible on chain.
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct OracleArrival {
-    #[prost(uint32, tag = "1")]
-    pub asset: u32,
-    #[prost(uint64, tag = "2")]
-    pub seq: u64,
-    #[prost(uint64, tag = "3")]
-    pub published_at: u64,
-    /// Wad USD, 32 bytes big-endian.
-    #[prost(bytes = "vec", tag = "4")]
-    pub price: Vec<u8>,
-}
-
-/// `Scenario.withdrawals[index]`.
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct Withdraw {
-    #[prost(uint32, tag = "1")]
-    pub index: u32,
-}
-
-/// `liquidator` (index in `Scenario.liquidators`) tries to liquidate `borrower`.
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct LiquidationAttempt {
-    #[prost(uint32, tag = "1")]
-    pub liquidator: u32,
-    #[prost(uint32, tag = "2")]
-    pub borrower: u32,
-}
-
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct SendCapital {
-    #[prost(uint32, tag = "1")]
-    pub liquidator: u32,
-}
-
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct CapitalArrival {
-    #[prost(uint32, tag = "1")]
-    pub liquidator: u32,
-}
-
-/// A metrics snapshot; read only.
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct TakeSnapshot {}
+/// An event of a path, from `proto/lensym/v1/event.proto`. Its prost encoding is the
+/// event-log format.
+pub use lensym_proto::v1::event::Kind;
+pub use lensym_proto::v1::{
+    CapitalArrival, Event, Heartbeat, LiquidationAttempt, OracleArrival, PriceStep, SendCapital,
+    TakeSnapshot, Withdraw,
+};
 
 fn event(kind: Kind) -> Event {
     Event { kind: Some(kind) }
@@ -565,7 +484,7 @@ impl Model for World {
             ctx.schedule(at, event(Kind::OracleArrival(arrival)));
         }
         for (at, a) in &self.attempts {
-            ctx.schedule(*at, event(Kind::LiquidationAttempt(a.clone())));
+            ctx.schedule(*at, event(Kind::LiquidationAttempt(*a)));
         }
         if let Some(Kind::SendCapital(c)) = &e.kind {
             let bridge = self
