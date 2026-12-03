@@ -7,3 +7,4 @@ proto/dist/
 .env
 .env.*
 !.env.example
+web/dist/

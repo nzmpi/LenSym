@@ -43,6 +43,10 @@ In compose the `api` service (image built from `api/Dockerfile`, runs as the non
 
 Runs: `POST /runs` with `{scenarioId, scenarioVersion?, seed, numPaths}` (`seed` is a uint64 as a decimal string; `numPaths` 1 to 1,000,000; the latest version by default) starts a run on the engine and returns it (201), or marks it failed and returns 400 (rejected) or 503 (engine down). `GET /runs/:id` returns its status. `POST /runs/:id/cancel` requests a cancel (202); the engine's final message decides the status, so a run that was finishing may still complete. `GET /runs/:id/events` is a server-sent event stream: a `status` event, `progress` events, then a final `status` event, and the stream closes. A run is `completed` only after the engine reports its rows written. `failed` and `cancelled` runs may leave partial ClickHouse rows; remove them by `run_id` as described under the result sink. After a restart, the API re-attaches to unfinished runs. It assumes a single API instance.
 
+### Web UI
+
+`npm run dev -w web` serves the UI on http://localhost:5173 and proxies `/api/*` to the API at `LENSYM_API_URL` (default `http://127.0.0.1:3000`). `npm run build -w web` writes `web/dist/`. Charts use Recharts.
+
 ### Result sink
 
 The engine writes each run's rows to one sink, chosen by `LENSYM_SINK`:
