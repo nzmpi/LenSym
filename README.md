@@ -1,4 +1,4 @@
-# LenSym
+# LenSym (WiP)
 
 LenSym is a replayable, deterministic simulator of an Aave v3-style lending protocol under stress: price moves, liquidity shortages, delayed oracles, bridge failures and liquidations. A Rust engine serves simulations over gRPC, a TypeScript API sits in front of it, and a React UI drives it. Results go to PostgreSQL and ClickHouse, Foundry parity tests check the model against the real contracts, and Python notebooks analyse the output. It is a single-user local tool run through Docker Compose.
 
