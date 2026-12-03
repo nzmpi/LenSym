@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package lensym.v1;
+
+// One event of a simulated path. Its binary encoding is the event-log format: the
+// engine hashes it and stores it raw in ClickHouse (lensym.events.event), so any
+// change to field numbers or types breaks replay and every stored log hash.
+// Messages here must have no maps and no floats, so their encoding is canonical.
+message Event {
+  oneof kind {
+    // The asset's next true-price point; `seed` feeds its RNG.
+    PriceStep price_step = 1;
+    Heartbeat heartbeat = 2;
+    OracleArrival oracle_arrival = 3;
+    Withdraw withdraw = 4;
+    LiquidationAttempt liquidation_attempt = 5;
+    // A liquidator's `bridged_capital` leaving over the bridge (t = 0).
+    SendCapital send_capital = 6;
+    CapitalArrival capital_arrival = 7;
+    TakeSnapshot take_snapshot = 8;
+  }
+}
+
+// `asset` is an index in `Scenario.assets`.
+message PriceStep {
+  uint32 asset = 1;
+  uint64 seed = 2;
+}
+
+message Heartbeat {
+  uint32 asset = 1;
+}
+
+// An oracle update becoming visible on chain.
+message OracleArrival {
+  uint32 asset = 1;
+  uint64 seq = 2;
+  uint64 published_at = 3;
+  // Wad USD, 32 bytes big-endian.
+  bytes price = 4;
+}
+
+// `Scenario.withdrawals[index]`.
+message Withdraw {
+  uint32 index = 1;
+}
+
+// `liquidator` (index in `Scenario.liquidators`) tries to liquidate `borrower`.
+message LiquidationAttempt {
+  uint32 liquidator = 1;
+  uint32 borrower = 2;
+}
+
+message SendCapital {
+  uint32 liquidator = 1;
+}
+
+message CapitalArrival {
+  uint32 liquidator = 1;
+}
+
+// A metrics snapshot; read only.
+message TakeSnapshot {}
