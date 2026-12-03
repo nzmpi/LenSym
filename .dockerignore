@@ -11,4 +11,6 @@
 **/node_modules
 proto/gen
 proto/dist
-api/.env
+**/.env
+**/.env.*
+!**/.env.example
