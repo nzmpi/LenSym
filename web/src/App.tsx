@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
 import { ApiError, api } from "./api.ts";
 import { match, navigate, usePathname, type Route } from "./router.ts";
+import { ResultsPage } from "./Results.tsx";
 import { RunPage } from "./Run.tsx";
 import { Scenarios } from "./Scenarios.tsx";
 
@@ -59,12 +60,16 @@ export function App() {
   const first = useRef(true);
   const t = title(route);
 
-  // On in-app navigation, move focus to the new page's heading so screen readers announce it.
+  // Stepping through a run's paths stays on the page (focus stays on the path picker).
+  const page = route.page === "results" ? `results/${route.id}/${route.tab}` : t;
   useEffect(() => {
     document.title = `${t} – LenSym`;
+  }, [t]);
+  // On in-app navigation, move focus to the new page's heading so screen readers announce it.
+  useEffect(() => {
     if (first.current) first.current = false;
     else heading.current?.focus();
-  }, [t]);
+  }, [page]);
 
   return (
     <>
@@ -93,19 +98,16 @@ export function App() {
           <Scenarios name={route.name} heading={heading} />
         ) : route.page === "run" ? (
           <RunPage key={route.id} id={route.id} heading={heading} />
+        ) : route.page === "results" ? (
+          <ResultsPage key={route.id} id={route.id} path={route.path} tab={route.tab} heading={heading} />
         ) : (
           <>
             <h1 ref={heading} tabIndex={-1}>
               {t}
             </h1>
-            {route.page === "notFound" ? (
-              <p>
-                Nothing here. <Link href="/">Go to scenarios</Link>
-              </p>
-            ) : (
-              // shortcut: placeholder until the M7 screen items replace it.
-              <p className="muted">This screen is built in a later M7 item.</p>
-            )}
+            <p>
+              Nothing here. <Link href="/">Go to scenarios</Link>
+            </p>
           </>
         )}
       </main>

@@ -60,13 +60,13 @@ export type Run = {
 };
 export type StartRun = { scenarioId: string; scenarioVersion?: number; seed: string; numPaths: number };
 export type Progress = { pathsCompleted: number; pathsTotal: number };
-// One snapshot row of path_timeseries (infra/clickhouse/initdb/001_tables.sql); UInt256 values are strings.
-// shortcut: array element shapes are typed when the Results view first reads them.
+// One snapshot row of path_timeseries (infra/clickhouse/initdb/001_tables.sql); 64-bit and U256 values are strings.
+// Reserves are token units / ray; prices and USD are wad; arrays are per asset, hf_buckets per engine HF bucket.
 export type Snapshot = {
   time_ms: string;
-  reserves: unknown[];
-  prices: unknown[];
-  hf_buckets: unknown[];
+  reserves: Record<string, string>[];
+  prices: { true_price: string; on_chain_price: string; error_bps: string; staleness_ms: string }[];
+  hf_buckets: { accounts: number; debt_usd: string }[];
   liquidatable_debt_usd: string;
   min_hf: string;
 };
