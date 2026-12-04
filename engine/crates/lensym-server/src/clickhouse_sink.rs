@@ -148,6 +148,14 @@ fn us(v: &[U256]) -> Vec<UInt256> {
     v.iter().map(u).collect()
 }
 
+/// Keeps a client timeout recognizable as `TimedOut`.
+fn io_err(e: clickhouse::error::Error) -> io::Error {
+    match e {
+        clickhouse::error::Error::TimedOut => io::Error::new(io::ErrorKind::TimedOut, e),
+        e => io::Error::other(e),
+    }
+}
+
 fn u32_of(v: usize) -> io::Result<u32> {
     u32::try_from(v).map_err(io::Error::other)
 }
@@ -223,7 +231,7 @@ impl ClickHouseSink {
                 insert(c, "liquidations", &self.liquidations).await?;
                 insert(c, "path_summary", &self.summaries).await
             })
-            .map_err(io::Error::other)?;
+            .map_err(io_err)?;
         self.events.clear();
         self.timeseries.clear();
         self.liquidations.clear();
@@ -386,7 +394,7 @@ impl ResultSink for ClickHouseSink {
                 .map_err(|_| {
                     io::Error::new(io::ErrorKind::TimedOut, "ClickHouse DELETE timed out")
                 })?
-                .map_err(io::Error::other)?;
+                .map_err(io_err)?;
         }
         Ok(())
     }

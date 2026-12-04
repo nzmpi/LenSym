@@ -270,7 +270,7 @@ async fn sink_failures_and_panics_end_in_run_failure() {
     assert!(
         failure
             .message
-            .contains("deleting partial rows failed: delete refused"),
+            .contains("deleting partial rows failed, rows may remain: delete refused"),
         "{failure:?}"
     );
     assert!(
@@ -331,6 +331,30 @@ async fn cancelled_runs_discard_their_rows_completed_runs_keep_them() {
     }
     assert_eq!(terminal(&rest), &Update::Cancelled(Default::default()));
     assert_eq!(discards.load(Ordering::SeqCst), 1);
+}
+
+/// Every write times out; the delete succeeds.
+struct TimesOut;
+
+impl ResultSink for TimesOut {
+    fn write_batch(&mut self, _: &PathBatch) -> io::Result<u64> {
+        Err(io::Error::new(io::ErrorKind::TimedOut, "insert timed out"))
+    }
+    fn finish(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn sink_timeout_says_rows_may_remain() {
+    let (mut c, _) = serve(Arc::new(|_: &str| Ok(TimesOut)), 10).await;
+    c.start_run(req("t", 1)).await.unwrap();
+    let updates = stream(&mut c, "t").await.unwrap();
+    let Update::Failure(f) = terminal(&updates) else {
+        panic!("{updates:?}")
+    };
+    assert!(f.message.contains("insert timed out"), "{f:?}");
+    assert!(f.message.contains("rows may remain"), "{f:?}");
 }
 
 #[tokio::test]

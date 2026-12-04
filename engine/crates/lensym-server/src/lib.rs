@@ -22,7 +22,7 @@ use lensym_proto::v1::{
     CancelRunRequest, CancelRunResponse, RunCancelled, RunFailure, RunProgress, StartRunRequest,
     StartRunResponse, StreamProgressRequest, StreamProgressResponse,
 };
-use lensym_runner::{FileSink, MAX_PATHS, Outcome, ResultSink};
+use lensym_runner::{FileSink, MAX_PATHS, Outcome, ResultSink, RunError};
 use lensym_sim::World;
 use prost::Message;
 use sha2::{Digest, Sha256};
@@ -213,6 +213,9 @@ impl<S: ResultSink + Send + 'static> Inner<S> {
         }));
         run.state
             .send_modify(|s| s.progress.paths_completed = completed);
+        // A timed-out INSERT may still commit on the server, after the delete below.
+        let timed_out =
+            matches!(&result, Ok(Err(RunError::Sink(e))) if e.kind() == io::ErrorKind::TimedOut);
         let update = match result {
             Ok(Ok(Outcome::Completed(summary))) => Update::Summary(summary),
             Ok(Ok(Outcome::Cancelled { .. })) => Update::Cancelled(RunCancelled {}),
@@ -238,8 +241,13 @@ impl<S: ResultSink + Send + 'static> Inner<S> {
             _ => "cancelled".into(),
         };
         match catch_unwind(AssertUnwindSafe(|| sink.discard())) {
+            Ok(Ok(())) if timed_out => failure(format!(
+                "{ended}; rows may remain (a timed-out INSERT can commit after the delete)"
+            )),
             Ok(Ok(())) => update,
-            Ok(Err(e)) => failure(format!("{ended}; deleting partial rows failed: {e}")),
+            Ok(Err(e)) => failure(format!(
+                "{ended}; deleting partial rows failed, rows may remain: {e}"
+            )),
             Err(_) => failure(format!("{ended}; deleting partial rows panicked")),
         }
     }

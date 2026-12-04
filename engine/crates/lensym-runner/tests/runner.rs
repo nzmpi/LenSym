@@ -141,6 +141,13 @@ fn only_the_first_paths_get_detail_rows() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+#[test]
+fn api_uses_the_same_detail_paths() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../api/src/results.ts");
+    let ts = std::fs::read_to_string(path).unwrap();
+    assert!(ts.contains(&format!("export const DETAIL_PATHS = {DETAIL_PATHS};")));
+}
+
 struct Failing(u32);
 
 impl ResultSink for Failing {
