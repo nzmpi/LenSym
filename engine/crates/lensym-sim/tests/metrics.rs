@@ -247,12 +247,12 @@ fn snapshot_interval_is_validated() {
         let mut s = crash();
         s.horizon_ms = horizon_ms;
         s.snapshot_interval_ms = interval;
+        // ok: the interval passes (a u64::MAX horizon then fails on MAX_STEPS).
         match World::new(&s) {
-            Ok(_) => assert!(ok, "{horizon_ms}/{interval} accepted"),
-            Err(e) => {
-                assert!(!ok, "{horizon_ms}/{interval}: {e}");
-                assert_eq!(e.field, "snapshot_interval_ms");
+            Err(e) if e.field == "snapshot_interval_ms" => {
+                assert!(!ok, "{horizon_ms}/{interval}: {e}")
             }
+            _ => assert!(ok, "{horizon_ms}/{interval} accepted"),
         }
     };
     check(HOUR, 0, false);

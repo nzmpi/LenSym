@@ -95,9 +95,22 @@ pub fn path_rng(master_seed: u64, path: u32) -> ChaCha8Rng {
     rng
 }
 
+/// Most events one path may schedule (initial ones included). The log and queue are in
+/// memory (about 55 B per event), and model fan-out (e.g. liquidation attempts per
+/// liquidator and borrower) is otherwise unbounded.
+pub const MAX_EVENTS: u64 = 2_000_000;
+
+/// Why [`run_path`] stopped before the horizon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathStop {
+    /// `cancel` was set (checked before each event).
+    Cancelled,
+    /// More than [`MAX_EVENTS`] were scheduled. Deterministic, like the path itself.
+    TooManyEvents,
+}
+
 /// Runs one path until the queue is empty or the next event is after `horizon_ms`.
-/// Returns the final model and the path's event log, or `None` if `cancel` was set
-/// before the path finished (checked before each event).
+/// Returns the final model and the path's event log.
 pub fn run_path<M: Model>(
     mut model: M,
     initial: impl IntoIterator<Item = (u64, M::Event)>,
@@ -105,7 +118,7 @@ pub fn run_path<M: Model>(
     master_seed: u64,
     path: u32,
     cancel: &AtomicBool,
-) -> Option<(M, EventLog<M::Event>)> {
+) -> Result<(M, EventLog<M::Event>), PathStop> {
     let mut rng = path_rng(master_seed, path);
     let mut queue = Queue::new();
     for (at, event) in initial {
@@ -114,7 +127,10 @@ pub fn run_path<M: Model>(
     let mut log = EventLog::default();
     while let Some((now, event)) = queue.pop() {
         if cancel.load(Ordering::Relaxed) {
-            return None;
+            return Err(PathStop::Cancelled);
+        }
+        if queue.next_seq > MAX_EVENTS {
+            return Err(PathStop::TooManyEvents);
         }
         if now > horizon_ms {
             break;
@@ -128,7 +144,7 @@ pub fn run_path<M: Model>(
         model.react(now, &event, &mut ctx);
         log.append(now, event);
     }
-    Some((model, log))
+    Ok((model, log))
 }
 
 /// Rebuilds a path's final state from its log, without RNG or queue.

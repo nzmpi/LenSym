@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
-use lensym_engine::{result_hash, run_path};
+use lensym_engine::{MAX_EVENTS, PathStop, result_hash, run_path};
 use lensym_proto::v1::{MetricQuantiles, RunSummary, Scenario};
 use lensym_sim::metrics::Summary;
 use lensym_sim::{ScenarioError, World};
@@ -65,6 +65,10 @@ pub enum RunError {
     NoPaths,
     TooManyPaths,
     Scenario(ScenarioError),
+    /// A path scheduled more than [`MAX_EVENTS`] events.
+    TooManyEvents {
+        path: u32,
+    },
     /// The sink failed; rows written before it may exist.
     Sink(io::Error),
 }
@@ -75,6 +79,9 @@ impl std::fmt::Display for RunError {
             Self::NoPaths => write!(f, "num_paths must be at least 1"),
             Self::TooManyPaths => write!(f, "num_paths must be at most {MAX_PATHS}"),
             Self::Scenario(e) => write!(f, "invalid scenario: {e}"),
+            Self::TooManyEvents { path } => {
+                write!(f, "path {path} exceeded {MAX_EVENTS} events")
+            }
             Self::Sink(e) => write!(f, "result sink: {e}"),
         }
     }
@@ -83,8 +90,9 @@ impl std::fmt::Display for RunError {
 impl std::error::Error for RunError {}
 
 /// Runs paths `0..num_paths` on `workers` threads (0 = available parallelism).
-/// `cancel` is checked before each path and each event; `on_progress` gets the number
-/// of paths written so far.
+/// `cancel` is checked before each path and each event, and a panicking worker sets it,
+/// so the other workers stop and the panic comes out of `run` quickly; `on_progress` gets
+/// the number of paths written so far.
 pub fn run(
     scenario: &Scenario,
     master_seed: u64,
@@ -114,30 +122,42 @@ pub fn run(
     let next = AtomicU32::new(0);
 
     thread::scope(|s| -> Result<(), RunError> {
-        let (tx, rx) = mpsc::sync_channel::<PathBatch>(workers);
+        // Err(path): that path exceeded MAX_EVENTS.
+        let (tx, rx) = mpsc::sync_channel::<Result<PathBatch, u32>>(workers);
         for _ in 0..workers {
             let tx = tx.clone();
             let next = &next;
             s.spawn(move || {
+                let _guard = CancelOnPanic(cancel);
                 while !cancel.load(Ordering::Relaxed) {
                     let path = next.fetch_add(1, Ordering::Relaxed);
                     if path >= num_paths {
                         break;
                     }
+                    #[cfg(test)]
+                    assert_ne!(
+                        path,
+                        tests::PANIC_PATH.load(Ordering::Relaxed),
+                        "test panic"
+                    );
                     let (world, initial) = World::new(scenario).expect("validated above");
-                    let Some((world, log)) = run_path(
+                    let msg = match run_path(
                         world,
                         initial,
                         scenario.horizon_ms,
                         master_seed,
                         path,
                         cancel,
-                    ) else {
-                        break;
+                    ) {
+                        Ok((world, log)) => {
+                            let metrics = world.metrics();
+                            Ok(PathBatch { path, log, metrics })
+                        }
+                        Err(PathStop::Cancelled) => break,
+                        Err(PathStop::TooManyEvents) => Err(path),
                     };
-                    let metrics = world.metrics();
-                    // A closed channel means the sink failed: stop.
-                    if tx.send(PathBatch { path, log, metrics }).is_err() {
+                    // A closed channel means the run failed: stop.
+                    if tx.send(msg).is_err() {
                         break;
                     }
                 }
@@ -145,7 +165,8 @@ pub fn run(
         }
         drop(tx);
         // Returning early drops `rx`, which stops the workers.
-        for batch in rx {
+        for msg in rx {
+            let batch = msg.map_err(|path| RunError::TooManyEvents { path })?;
             rows += sink.write_batch(&batch).map_err(RunError::Sink)?;
             let i = batch.path as usize;
             hashes[i] = batch.log.hash();
@@ -169,6 +190,17 @@ pub fn run(
         rows_written: rows,
         metrics: quantiles(&values),
     }))
+}
+
+/// Sets the flag if dropped while its thread panics.
+struct CancelOnPanic<'a>(&'a AtomicBool);
+
+impl Drop for CancelOnPanic<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Exact nearest-rank quantiles of each metric over the paths.
@@ -201,6 +233,41 @@ fn nearest_rank(pct: usize, n: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker panics on this path (none by default).
+    pub(super) static PANIC_PATH: AtomicU32 = AtomicU32::new(u32::MAX);
+
+    struct Count(u32);
+
+    impl ResultSink for Count {
+        fn write_batch(&mut self, _: &PathBatch) -> io::Result<u64> {
+            self.0 += 1;
+            Ok(0)
+        }
+        fn finish(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn worker_panic_stops_the_run() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../scenarios/price-crash.json"
+        );
+        let s: Scenario = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut sink = Count(0);
+        PANIC_PATH.store(3, Ordering::Relaxed);
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run(&s, 42, 10_000, 2, &mut sink, &cancel, |_| {})
+        }));
+        PANIC_PATH.store(u32::MAX, Ordering::Relaxed);
+        assert!(out.is_err());
+        assert!(cancel.load(Ordering::Relaxed));
+        // The other worker stops within its current path, far from all 10,000.
+        assert!(sink.0 < 20, "{}", sink.0);
+    }
 
     #[test]
     fn nearest_rank_matches_definition() {
