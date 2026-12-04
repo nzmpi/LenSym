@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type Ref } from "react";
 import { ApiError, api, type Run, type ScenarioSummary, type ScenarioVersion } from "./api.ts";
 import { Link } from "./App.tsx";
-import { Badge, startAndOpen } from "./Run.tsx";
+import { Badge, WarnIcon, startAndOpen } from "./Run.tsx";
 import { MAX_PATHS, fmt, parsePaths, randomSeed, seedOk } from "./run.ts";
 import { setNavGuard } from "./router.ts";
 import { applyEdits, changes, display, fixedParts, sections } from "./scenarioForm.ts";
@@ -284,9 +284,7 @@ function Editor(props: {
         <Launcher name={name} version={data.version} />
         {changed.length > 0 && (
           <p className="warn">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A5A00" strokeWidth="2" aria-hidden="true">
-              <path d="M12 3 2 21h20L12 3zM12 10v4M12 18h.01" />
-            </svg>
+            <WarnIcon />
             You have unsaved parameter changes. This run uses saved v{data.version}; save as v{next} first to run your changes.
           </p>
         )}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ApiError, api, followRun, type Progress, type Run, type RunStatus } from "./api.ts";
 import { Link } from "./App.tsx";
 import { navigate } from "./router.ts";
@@ -39,7 +39,7 @@ export const startAndOpen = (r: Pick<Run, "scenarioId" | "scenarioVersion" | "se
   );
 
 // One run: live progress over SSE, cancel, and the result hash (or the error) when it ends.
-export function RunPage({ id, heading }: { id: string; heading: Ref<HTMLHeadingElement> }) {
+export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHeadingElement | null> }) {
   const [run, setRun] = useState<Run>();
   const [err, setErr] = useState<ApiError>();
   const [retry, setRetry] = useState(0);
@@ -92,6 +92,8 @@ export function RunPage({ id, heading }: { id: string; heading: Ref<HTMLHeadingE
     return () => clearInterval(t);
   }, [active]);
 
+  // The API sends no status event for pending -> running; progress events mean the engine is running it.
+  const shown = run && (run.status === "pending" && progress ? "running" : run.status);
   const short = id.slice(0, 8);
   const head = (
     <>
@@ -114,7 +116,7 @@ export function RunPage({ id, heading }: { id: string; heading: Ref<HTMLHeadingE
         <h1 ref={heading} tabIndex={-1}>
           Run <span className="mono run-id">{short}</span>
         </h1>
-        {run && <Badge status={run.status} />}
+        {shown && <Badge status={shown} />}
       </div>
     </>
   );
@@ -143,7 +145,7 @@ export function RunPage({ id, heading }: { id: string; heading: Ref<HTMLHeadingE
       </>
     );
 
-  const st = run.status;
+  const st = shown!;
   const total = progress?.pathsTotal ?? run.numPaths;
   const done = st === "completed" ? total : (progress?.pathsCompleted ?? 0);
   const pct = Math.floor((done / total) * 100);
@@ -192,8 +194,10 @@ export function RunPage({ id, heading }: { id: string; heading: Ref<HTMLHeadingE
     } catch (e) {
       // 503: recorded, the API retries the engine; 409: it finished meanwhile. Either way, re-read the run.
       if (!(e instanceof ApiError && e.status === 409)) setCancelMsg(e instanceof ApiError ? e.message : String(e));
-      api.run(id).then(setRun, () => {});
+      await api.run(id).then(setRun, () => {});
     }
+    // The cancel controls are gone now; keep keyboard focus on the page rather than <body>.
+    heading.current?.focus();
   };
   const keep = () => {
     setConfirming(false);
@@ -304,7 +308,7 @@ export function RunPage({ id, heading }: { id: string; heading: Ref<HTMLHeadingE
             )}
           </div>
         )}
-        {cancelMsg && (
+        {active && cancelMsg && (
           <p role="status" className="warn">
             <WarnIcon />
             {cancelMsg}
