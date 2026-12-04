@@ -8,3 +8,5 @@ proto/dist/
 .env.*
 !.env.example
 web/dist/
+lensym-out/
+.ipynb_checkpoints/
