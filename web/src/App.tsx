@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
 import { ApiError, api } from "./api.ts";
 import { match, navigate, usePathname, type Route } from "./router.ts";
 import { RunPage } from "./Run.tsx";
 import { Scenarios } from "./Scenarios.tsx";
+
+// Lazy: Recharts is large and only the Results view uses it.
+const ResultsPage = lazy(() => import("./Results.tsx").then((m) => ({ default: m.ResultsPage })));
 
 // An <a> that navigates in-app; modified clicks (new tab, etc.) keep the browser's behaviour.
 export function Link({ href, onClick, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
@@ -59,12 +62,23 @@ export function App() {
   const first = useRef(true);
   const t = title(route);
 
-  // On in-app navigation, move focus to the new page's heading so screen readers announce it.
+  // Stepping through a run's paths stays on the page (focus stays on the path picker).
+  const page = route.page === "results" ? `results/${route.id}/${route.tab}` : t;
   useEffect(() => {
     document.title = `${t} – LenSym`;
-    if (first.current) first.current = false;
-    else heading.current?.focus();
   }, [t]);
+  // On in-app navigation, move focus to the new page's heading so screen readers announce it.
+  // A lazy page has no heading until its chunk loads; it calls onMount, which focuses the heading then.
+  const pending = useRef(false);
+  useEffect(() => {
+    if (first.current) first.current = false;
+    else if (heading.current) heading.current.focus();
+    else pending.current = true;
+  }, [page]);
+  const onMount = () => {
+    if (pending.current) heading.current?.focus();
+    pending.current = false;
+  };
 
   return (
     <>
@@ -93,19 +107,18 @@ export function App() {
           <Scenarios name={route.name} heading={heading} />
         ) : route.page === "run" ? (
           <RunPage key={route.id} id={route.id} heading={heading} />
+        ) : route.page === "results" ? (
+          <Suspense fallback={null}>
+            <ResultsPage key={route.id} id={route.id} path={route.path} tab={route.tab} heading={heading} onMount={onMount} />
+          </Suspense>
         ) : (
           <>
             <h1 ref={heading} tabIndex={-1}>
               {t}
             </h1>
-            {route.page === "notFound" ? (
-              <p>
-                Nothing here. <Link href="/">Go to scenarios</Link>
-              </p>
-            ) : (
-              // shortcut: placeholder until the M7 screen items replace it.
-              <p className="muted">This screen is built in a later M7 item.</p>
-            )}
+            <p>
+              Nothing here. <Link href="/">Go to scenarios</Link>
+            </p>
           </>
         )}
       </main>
