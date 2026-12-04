@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
 import { ApiError, api } from "./api.ts";
 import { match, navigate, usePathname, type Route } from "./router.ts";
+import { Scenarios } from "./Scenarios.tsx";
 
 // An <a> that navigates in-app; modified clicks (new tab, etc.) keep the browser's behaviour.
 export function Link({ href, onClick, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
@@ -86,16 +87,23 @@ export function App() {
         </div>
       </header>
       <main id="main">
-        <h1 ref={heading} tabIndex={-1}>
-          {t}
-        </h1>
-        {route.page === "notFound" ? (
-          <p>
-            Nothing here. <Link href="/">Go to scenarios</Link>
-          </p>
+        {route.page === "scenarios" ? (
+          // The page places its own h1 (beside the version picker).
+          <Scenarios name={route.name} heading={heading} />
         ) : (
-          // shortcut: placeholder until the M7 screen items replace it.
-          <p className="muted">This screen is built in a later M7 item.</p>
+          <>
+            <h1 ref={heading} tabIndex={-1}>
+              {t}
+            </h1>
+            {route.page === "notFound" ? (
+              <p>
+                Nothing here. <Link href="/">Go to scenarios</Link>
+              </p>
+            ) : (
+              // shortcut: placeholder until the M7 screen items replace it.
+              <p className="muted">This screen is built in a later M7 item.</p>
+            )}
+          </>
         )}
       </main>
     </>

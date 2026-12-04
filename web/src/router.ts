@@ -24,9 +24,34 @@ export function match(pathname: string): Route {
   return { page: "notFound" };
 }
 
+// While set, in-app navigation and Back/Forward ask it first; false cancels. Set by a page with unsaved edits.
+let guard: (() => boolean) | undefined;
+export function setNavGuard(g?: () => boolean) {
+  guard = g;
+}
+
+const listeners = new Set<() => void>();
+let shown = "";
+const notify = () => {
+  shown = location.pathname;
+  listeners.forEach((l) => l());
+};
+// shortcut: a cancelled Back/Forward pushes the page's URL again, which drops the Forward history; fine for one form.
+const onPop = () => {
+  if (guard && location.pathname !== shown && !guard()) history.pushState(null, "", shown);
+  else notify();
+};
+
 const subscribe = (cb: () => void) => {
-  addEventListener("popstate", cb);
-  return () => removeEventListener("popstate", cb);
+  if (!listeners.size) {
+    shown = location.pathname;
+    addEventListener("popstate", onPop);
+  }
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+    if (!listeners.size) removeEventListener("popstate", onPop);
+  };
 };
 
 export function usePathname() {
@@ -34,7 +59,7 @@ export function usePathname() {
 }
 
 export function navigate(to: string) {
-  if (to === location.pathname) return;
+  if (to === location.pathname || (guard && !guard())) return;
   history.pushState(null, "", to);
-  dispatchEvent(new PopStateEvent("popstate"));
+  notify();
 }
