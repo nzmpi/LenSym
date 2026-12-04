@@ -74,12 +74,19 @@ export function ResultsPage({
   path,
   tab,
   heading,
+  onMount,
 }: {
   id: string;
   path: number;
   tab: "charts" | "events";
   heading: RefObject<HTMLHeadingElement | null>;
+  onMount?: () => void;
 }) {
+  // Lazy-loaded: App's focus effect can run before this heading exists, so App focuses it from here.
+  useEffect(() => {
+    onMount?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const run = useLoad(() => api.run(id), [id]);
   const r = run.data;
   // Only for names (assets, accounts, liquidators); the view works without it.

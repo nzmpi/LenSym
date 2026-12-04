@@ -68,10 +68,17 @@ export function App() {
     document.title = `${t} – LenSym`;
   }, [t]);
   // On in-app navigation, move focus to the new page's heading so screen readers announce it.
+  // A lazy page has no heading until its chunk loads; it calls onMount, which focuses the heading then.
+  const pending = useRef(false);
   useEffect(() => {
     if (first.current) first.current = false;
-    else heading.current?.focus();
+    else if (heading.current) heading.current.focus();
+    else pending.current = true;
   }, [page]);
+  const onMount = () => {
+    if (pending.current) heading.current?.focus();
+    pending.current = false;
+  };
 
   return (
     <>
@@ -102,7 +109,7 @@ export function App() {
           <RunPage key={route.id} id={route.id} heading={heading} />
         ) : route.page === "results" ? (
           <Suspense fallback={null}>
-            <ResultsPage key={route.id} id={route.id} path={route.path} tab={route.tab} heading={heading} />
+            <ResultsPage key={route.id} id={route.id} path={route.path} tab={route.tab} heading={heading} onMount={onMount} />
           </Suspense>
         ) : (
           <>
