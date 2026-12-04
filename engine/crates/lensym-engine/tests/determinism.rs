@@ -4,7 +4,7 @@
 //! makes these tests meaningful: random delays (many same-time events, so the
 //! sequence tiebreak matters), random payloads, and an order-sensitive state.
 
-use lensym_engine::{Ctx, EventLog, Model, Rng, hex, replay, result_hash, run_path};
+use lensym_engine::{Ctx, EventLog, Model, PathStop, Rng, hex, replay, result_hash, run_path};
 use std::sync::atomic::AtomicBool;
 
 use sha2::{Digest, Sha256};
@@ -73,10 +73,20 @@ fn run(seed: u64, path: u32) -> (Walk, EventLog<Step>) {
 }
 
 #[test]
-fn cancelled_path_returns_none() {
+fn cancelled_path_stops() {
     let initial = [(0, Step { lane: 0, delta: 0 })];
     let cancel = AtomicBool::new(true);
-    assert!(run_path(Walk::default(), initial, HORIZON_MS, SEED, 0, &cancel).is_none());
+    let out = run_path(Walk::default(), initial, HORIZON_MS, SEED, 0, &cancel);
+    assert_eq!(out.err(), Some(PathStop::Cancelled));
+}
+
+#[test]
+fn endless_path_stops_at_the_event_budget() {
+    // Walk always schedules a successor, so without a horizon only the budget ends it.
+    let never = AtomicBool::new(false);
+    let initial = [(0, Step { lane: 0, delta: 0 })];
+    let out = run_path(Walk::default(), initial, u64::MAX, SEED, 0, &never);
+    assert_eq!(out.err(), Some(PathStop::TooManyEvents));
 }
 
 #[test]

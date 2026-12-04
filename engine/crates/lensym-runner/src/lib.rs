@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
-use lensym_engine::{result_hash, run_path};
+use lensym_engine::{MAX_EVENTS, PathStop, result_hash, run_path};
 use lensym_proto::v1::{MetricQuantiles, RunSummary, Scenario};
 use lensym_sim::metrics::Summary;
 use lensym_sim::{ScenarioError, World};
@@ -65,6 +65,10 @@ pub enum RunError {
     NoPaths,
     TooManyPaths,
     Scenario(ScenarioError),
+    /// A path scheduled more than [`MAX_EVENTS`] events.
+    TooManyEvents {
+        path: u32,
+    },
     /// The sink failed; rows written before it may exist.
     Sink(io::Error),
 }
@@ -75,6 +79,9 @@ impl std::fmt::Display for RunError {
             Self::NoPaths => write!(f, "num_paths must be at least 1"),
             Self::TooManyPaths => write!(f, "num_paths must be at most {MAX_PATHS}"),
             Self::Scenario(e) => write!(f, "invalid scenario: {e}"),
+            Self::TooManyEvents { path } => {
+                write!(f, "path {path} exceeded {MAX_EVENTS} events")
+            }
             Self::Sink(e) => write!(f, "result sink: {e}"),
         }
     }
@@ -115,7 +122,8 @@ pub fn run(
     let next = AtomicU32::new(0);
 
     thread::scope(|s| -> Result<(), RunError> {
-        let (tx, rx) = mpsc::sync_channel::<PathBatch>(workers);
+        // Err(path): that path exceeded MAX_EVENTS.
+        let (tx, rx) = mpsc::sync_channel::<Result<PathBatch, u32>>(workers);
         for _ in 0..workers {
             let tx = tx.clone();
             let next = &next;
@@ -133,19 +141,23 @@ pub fn run(
                         "test panic"
                     );
                     let (world, initial) = World::new(scenario).expect("validated above");
-                    let Some((world, log)) = run_path(
+                    let msg = match run_path(
                         world,
                         initial,
                         scenario.horizon_ms,
                         master_seed,
                         path,
                         cancel,
-                    ) else {
-                        break;
+                    ) {
+                        Ok((world, log)) => {
+                            let metrics = world.metrics();
+                            Ok(PathBatch { path, log, metrics })
+                        }
+                        Err(PathStop::Cancelled) => break,
+                        Err(PathStop::TooManyEvents) => Err(path),
                     };
-                    let metrics = world.metrics();
-                    // A closed channel means the sink failed: stop.
-                    if tx.send(PathBatch { path, log, metrics }).is_err() {
+                    // A closed channel means the run failed: stop.
+                    if tx.send(msg).is_err() {
                         break;
                     }
                 }
@@ -153,7 +165,8 @@ pub fn run(
         }
         drop(tx);
         // Returning early drops `rx`, which stops the workers.
-        for batch in rx {
+        for msg in rx {
+            let batch = msg.map_err(|path| RunError::TooManyEvents { path })?;
             rows += sink.write_batch(&batch).map_err(RunError::Sink)?;
             let i = batch.path as usize;
             hashes[i] = batch.log.hash();

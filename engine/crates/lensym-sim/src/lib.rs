@@ -580,7 +580,8 @@ impl Model for World {
     }
 }
 
-/// Runs path `path` of `scenario` to its horizon.
+/// Runs path `path` of `scenario` to its horizon. Panics if the path schedules more than
+/// [`lensym_engine::MAX_EVENTS`] events.
 pub fn run(
     scenario: &Scenario,
     master_seed: u64,
@@ -596,5 +597,5 @@ pub fn run(
         path,
         &never,
     )
-    .unwrap())
+    .expect("path within MAX_EVENTS"))
 }
