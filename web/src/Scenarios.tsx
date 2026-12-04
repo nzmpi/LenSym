@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent, type Ref } from "react";
-import { ApiError, api, type ScenarioSummary, type ScenarioVersion } from "./api.ts";
+import { ApiError, api, type Run, type ScenarioSummary, type ScenarioVersion } from "./api.ts";
 import { Link } from "./App.tsx";
+import { Badge, WarnIcon, startAndOpen } from "./Run.tsx";
+import { MAX_PATHS, fmt, parsePaths, randomSeed, seedOk } from "./run.ts";
 import { setNavGuard } from "./router.ts";
 import { applyEdits, changes, display, fixedParts, sections } from "./scenarioForm.ts";
 
@@ -12,9 +14,9 @@ const ErrIcon = ({ size = 14 }: { size?: number }) => (
 );
 
 const DISCARD = "Discard your unsaved parameter changes?";
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-function ErrorCard({ what, err, retry }: { what: string; err: ApiError; retry: () => void }) {
+export function ErrorCard({ what, err, retry }: { what: string; err: ApiError; retry: () => void }) {
   // 0: no answer; 502/504: the dev or deploy proxy got none from the API.
   const down = err.status === 0 || err.status === 502 || err.status === 504;
   return (
@@ -272,23 +274,21 @@ function Editor(props: {
         {data.spec.description ? <p className="desc">{String(data.spec.description)}</p> : null}
       </div>
 
-      <section className="card stack" aria-labelledby="run-h">
+      <section className="card stack run-card" aria-labelledby="run-h">
         <div className="row-between">
           <h2 id="run-h">Run</h2>
           <span className="hint">
             Runs {name} v{data.version} (saved version)
           </span>
         </div>
-        {/* shortcut: placeholder until the run launcher M7 item replaces it. */}
-        <p className="muted">The run launcher is built in a later M7 item.</p>
+        <Launcher name={name} version={data.version} />
         {changed.length > 0 && (
           <p className="warn">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8A5A00" strokeWidth="2" aria-hidden="true">
-              <path d="M12 3 2 21h20L12 3zM12 10v4M12 18h.01" />
-            </svg>
+            <WarnIcon />
             You have unsaved parameter changes. This run uses saved v{data.version}; save as v{next} first to run your changes.
           </p>
         )}
+        <RecentRuns name={name} />
       </section>
 
       <form className="card params" aria-labelledby="par-h" onSubmit={save} noValidate>
@@ -365,6 +365,146 @@ function Editor(props: {
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+// Seed and path count for a run of the saved version shown; starting opens the run's page.
+function Launcher({ name, version }: { name: string; version: number }) {
+  const [seed, setSeed] = useState("42");
+  const [paths, setPaths] = useState("10000");
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<{ error?: string; stayed?: string }>({});
+  const sOk = seedOk(seed);
+  const numPaths = parsePaths(paths.trim());
+
+  const start = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!sOk || numPaths === undefined || busy) return;
+    setBusy(true);
+    setRes({});
+    setRes(await startAndOpen({ scenarioId: name, scenarioVersion: version, seed, numPaths }));
+    setBusy(false);
+  };
+
+  return (
+    <form className="launcher" onSubmit={start} noValidate aria-labelledby="run-h">
+      <div className="field seed">
+        <label htmlFor="seed">Seed</label>
+        <div className="input-row">
+          <input
+            id="seed"
+            className="mono"
+            inputMode="numeric"
+            value={seed}
+            onChange={(e) => setSeed(e.target.value.trim())}
+            aria-invalid={!sOk || undefined}
+            aria-describedby="seed-h"
+          />
+          <button type="button" className="btn" onClick={() => setSeed(randomSeed())} aria-label="Pick a random seed">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
+            </svg>
+            Random
+          </button>
+        </div>
+        {sOk ? (
+          <span className="hint" id="seed-h">
+            Whole number, 0 to 18446744073709551615. Same seed, same result hash.
+          </span>
+        ) : (
+          <span className="err" id="seed-h">
+            <ErrIcon />
+            Seed must be a whole number from 0 to 18446744073709551615.
+          </span>
+        )}
+      </div>
+      <div className="field paths">
+        <label htmlFor="paths">Number of paths</label>
+        <input
+          id="paths"
+          className="mono"
+          inputMode="numeric"
+          value={paths}
+          onChange={(e) => setPaths(e.target.value)}
+          aria-invalid={numPaths === undefined || undefined}
+          aria-describedby="paths-h"
+        />
+        {numPaths !== undefined ? (
+          <span className="hint" id="paths-h">
+            1 to {fmt(MAX_PATHS)}
+          </span>
+        ) : (
+          <span className="err" id="paths-h">
+            <ErrIcon />
+            Enter a whole number from 1 to {fmt(MAX_PATHS)}.
+          </span>
+        )}
+      </div>
+      <div className="launch">
+        <button type="submit" className="btn primary" disabled={!sOk || numPaths === undefined || busy}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M7 4v16l13-8z" />
+          </svg>
+          {busy ? "Starting…" : "Start run"}
+        </button>
+      </div>
+      {res.error && (
+        <p role="alert" className="err-text launch-err">
+          The run did not start: {res.error}
+        </p>
+      )}
+      {res.stayed && (
+        <p role="status" className="launch-err">
+          Run started. <Link href={`/runs/${encodeURIComponent(res.stayed)}`}>Open run {res.stayed.slice(0, 8)}</Link>
+        </p>
+      )}
+    </form>
+  );
+}
+
+// The scenario's latest runs, newest first, each linking to its run page.
+// shortcut: first page (10) only, loaded once; add paging or polling if people need the whole history here.
+function RecentRuns({ name }: { name: string }) {
+  const [runs, setRuns] = useState<Run[]>();
+  const [err, setErr] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    api.runs({ scenario_id: name, limit: 10 }).then(
+      (r) => live && setRuns(r.runs),
+      (e) => live && setErr(e instanceof ApiError ? e.message : String(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [name]);
+
+  return (
+    <div className="recent stack">
+      <h3 id="recent-h">Recent runs</h3>
+      {err ? (
+        <p className="err-text">Couldn’t load runs: {err}</p>
+      ) : !runs ? (
+        <p className="hint" role="status">
+          Loading runs…
+        </p>
+      ) : runs.length === 0 ? (
+        <p className="hint">No runs of {name} yet.</p>
+      ) : (
+        <ul className="runs" aria-labelledby="recent-h">
+          {runs.map((r) => (
+            <li key={r.id}>
+              <Link href={`/runs/${encodeURIComponent(r.id)}`} className="run-row">
+                <span className="mono run-name">Run {r.id.slice(0, 8)}</span>
+                <Badge status={r.status} />
+                <span className="hint">
+                  v{r.scenarioVersion} · seed <span className="mono">{r.seed}</span> · {fmt(r.numPaths)} paths · {when(r.createdAt)}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

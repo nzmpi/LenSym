@@ -1,0 +1,33 @@
+// Pure helpers for the run launcher and run page.
+
+const U64_MAX = 2n ** 64n - 1n;
+export const MAX_PATHS = 1_000_000; // the engine's limit (api/src/runs.ts MAX_PATHS)
+
+// Seeds are uint64, kept as decimal strings end to end.
+export const seedOk = (s: string) => /^\d{1,20}$/.test(s) && BigInt(s) <= U64_MAX;
+// The path count as a number, or undefined if it is not a whole number from 1 to MAX_PATHS.
+export const parsePaths = (s: string) => (/^\d{1,7}$/.test(s) && +s >= 1 && +s <= MAX_PATHS ? +s : undefined);
+
+export function randomSeed() {
+  const a = new BigUint64Array(1);
+  crypto.getRandomValues(a);
+  return a[0].toString();
+}
+
+export const fmt = (n: number) => n.toLocaleString("en-US");
+
+// "0:07", "12:34", "1:02:03".
+export function clock(ms: number) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const mm = String(Math.floor(s / 60) % 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${mm.padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+}
+
+// Time left at the rate so far; undefined until there is a rate to go on.
+export function eta(done: number, total: number, elapsedMs: number) {
+  if (done <= 0 || elapsedMs < 3000 || done >= total) return undefined; // too early for a steady rate
+  const s = Math.ceil(((total - done) * elapsedMs) / done / 1000);
+  return s < 60 ? `About ${s} s left` : s < 3600 ? `About ${Math.round(s / 60)} min left` : `About ${(s / 3600).toFixed(1)} h left`;
+}
