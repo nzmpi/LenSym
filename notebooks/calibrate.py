@@ -7,6 +7,7 @@ is not compensated for jumps. Scenario fields are wad strings (1e18 = 1.0).
 """
 
 import copy
+import re
 from decimal import Decimal
 
 import numpy as np
@@ -25,7 +26,7 @@ def load_prices(path):
     missing = [c for c in COLUMNS if c not in df.columns]
     if missing:
         raise ValueError(f"{path}: missing column(s) {missing}; expected {list(COLUMNS)}, got {list(df.columns)}")
-    ts = pd.to_datetime(df["timestamp"], utc=True, errors="coerce")
+    ts = pd.to_datetime(df["timestamp"], utc=True, errors="coerce", format="ISO8601")
     price = pd.to_numeric(df["price"], errors="coerce")
     for name, col in (("timestamp", ts), ("price", price)):
         if col.isna().any():
@@ -44,7 +45,9 @@ def estimate(prices, threshold=4.0):
     """Estimates {drift, volatility, intensity, mean, stddev}, all annualised, from
     `load_prices` output. A log return is a jump when its standardised value
     r / sqrt(dt) is more than `threshold` robust standard deviations (MAD) from the
-    median. Also returns the per-return frame (`r`, `dt`, `jump`) for plotting."""
+    median; smaller jumps go into drift and volatility. Also returns `min_jump`, the
+    smallest detectable |log jump| at the median step, and the per-return frame (`r`,
+    `dt`, `jump`) for plotting."""
     t = prices["timestamp"]
     r = np.diff(np.log(prices["price"].to_numpy(float)))
     dt = (t.diff().dt.total_seconds().to_numpy()[1:]) / (MS_PER_YEAR / 1000)
@@ -64,6 +67,7 @@ def estimate(prices, threshold=4.0):
         "mean": rj.mean() if len(rj) else 0.0,
         # The jump return also holds that step's diffusion noise (variance sigma^2 dt): take it out.
         "stddev": np.sqrt(max(rj.var(ddof=1) - var * dtj.mean(), 0.0)) if len(rj) > 1 else 0.0,
+        "min_jump": threshold * scale * np.sqrt(np.median(dt)),
     }
     return {k: float(v) for k, v in params.items()}, pd.DataFrame({"r": r, "dt": dt, "jump": jump})
 
@@ -85,6 +89,8 @@ def apply_params(scenario, symbol, params, name):
     pp.pop("jumps", None)
     if params["intensity"] > 0:
         pp["jumps"] = {k: wad(params[k]) for k in ("intensity", "mean", "stddev")}
+    if not re.fullmatch(r"[a-z0-9-]{1,64}", name):
+        raise ValueError(f"scenario name {name!r} must match ^[a-z0-9-]{{1,64}}$ (the API rule)")
     out["name"] = name
     out["description"] = (f"{scenario.get('name', '')} with {symbol}'s GBM and jump parameters "
                           f"calibrated from a user-supplied price CSV. {scenario.get('description', '')}")
