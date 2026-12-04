@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
 import { ApiError, api } from "./api.ts";
 import { match, navigate, usePathname, type Route } from "./router.ts";
-import { ResultsPage } from "./Results.tsx";
 import { RunPage } from "./Run.tsx";
 import { Scenarios } from "./Scenarios.tsx";
+
+// Lazy: Recharts is large and only the Results view uses it.
+const ResultsPage = lazy(() => import("./Results.tsx").then((m) => ({ default: m.ResultsPage })));
 
 // An <a> that navigates in-app; modified clicks (new tab, etc.) keep the browser's behaviour.
 export function Link({ href, onClick, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
@@ -99,7 +101,9 @@ export function App() {
         ) : route.page === "run" ? (
           <RunPage key={route.id} id={route.id} heading={heading} />
         ) : route.page === "results" ? (
-          <ResultsPage key={route.id} id={route.id} path={route.path} tab={route.tab} heading={heading} />
+          <Suspense fallback={null}>
+            <ResultsPage key={route.id} id={route.id} path={route.path} tab={route.tab} heading={heading} />
+          </Suspense>
         ) : (
           <>
             <h1 ref={heading} tabIndex={-1}>

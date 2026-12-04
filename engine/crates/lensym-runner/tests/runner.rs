@@ -142,10 +142,12 @@ fn only_the_first_paths_get_detail_rows() {
 }
 
 #[test]
-fn api_uses_the_same_detail_paths() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../api/src/results.ts");
-    let ts = std::fs::read_to_string(path).unwrap();
-    assert!(ts.contains(&format!("export const DETAIL_PATHS = {DETAIL_PATHS};")));
+fn api_and_web_use_the_same_detail_paths() {
+    for file in ["api/src/results.ts", "web/src/results.ts"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").join(file);
+        let ts = std::fs::read_to_string(path).unwrap();
+        assert!(ts.contains(&format!("export const DETAIL_PATHS = {DETAIL_PATHS};")), "{file}");
+    }
 }
 
 struct Failing(u32);

@@ -339,10 +339,10 @@ function PathPicker({ run, path, tab }: { run: Run; path: number; tab: "charts" 
             onChange={(e) => setDraft(e.target.value.trim())}
             onBlur={() => !bad && go(n)}
           />
-          <button type="button" className="btn" aria-label="Previous path" disabled={path <= 0} onClick={() => go(path - 1)}>
+          <button type="button" className="btn" aria-label="Previous path" aria-disabled={path <= 0} onClick={() => path > 0 && go(path - 1)}>
             <Chevron d="M15 6l-6 6 6 6" />
           </button>
-          <button type="button" className="btn" aria-label="Next path" disabled={path >= max} onClick={() => go(path + 1)}>
+          <button type="button" className="btn" aria-label="Next path" aria-disabled={path >= max} onClick={() => path < max && go(path + 1)}>
             <Chevron d="M9 6l6 6-6 6" />
           </button>
         </div>
@@ -791,7 +791,7 @@ function EventLog({ run, path, spec }: { run: Run; path: number; spec?: Spec }) 
       ) : empty ? (
         <section className="card empty">
           <FilterIcon />
-          <h2>No events of the selected types on path {fmt(path)}</h2>
+          <h3>No events of the selected types on path {fmt(path)}</h3>
           <p className="muted">Liquidation attempts and withdrawals only happen on some paths. Try another path or show all event types.</p>
           {hidden.length > 0 && (
             <button type="button" className="btn" onClick={showAll}>
