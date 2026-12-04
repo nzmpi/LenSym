@@ -1,4 +1,4 @@
-# Build context: engine/, proto/, api/ and scenarios/, plus the npm workspace manifests.
+# Build context: engine/, proto/, api/, web/ and scenarios/, plus the npm workspace manifests.
 *
 !engine
 !proto
@@ -6,9 +6,10 @@
 !scenarios
 !package.json
 !package-lock.json
-!web/package.json
+!web
 **/target
 **/node_modules
+web/dist
 proto/gen
 proto/dist
 **/.env

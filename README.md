@@ -31,7 +31,7 @@ Not every directory exists yet; they are added as the project is built.
 docker compose up
 ```
 
-This starts PostgreSQL 18 and ClickHouse 26.8, and builds (minutes the first time) and starts the gRPC engine on 127.0.0.1:50051 and the API on 127.0.0.1:3000 (see API below). `docker compose up postgres clickhouse` starts only the databases. The engine image reports git SHA `unknown` unless you stamp it: `LENSYM_GIT_SHA=$(git rev-parse HEAD) docker compose build engine`. All ports are bound to 127.0.0.1 only. The database credentials (user, password and database all `lensym`) are dev defaults committed in `infra/docker-compose.yml`; this is a local-only tool, so do not expose these ports or reuse the credentials anywhere else.
+This starts PostgreSQL 18 and ClickHouse 26.8, and builds (minutes the first time) and starts the gRPC engine on 127.0.0.1:50051, the API on 127.0.0.1:3000 (see API below), and the web UI on http://127.0.0.1:8080 (open it, pick a bundled scenario, set a seed and number of paths, and start a run). `docker compose up postgres clickhouse` starts only the databases. The engine image reports git SHA `unknown` unless you stamp it: `LENSYM_GIT_SHA=$(git rev-parse HEAD) docker compose build engine`. All ports are bound to 127.0.0.1 only. The database credentials (user, password and database all `lensym`) are dev defaults committed in `infra/docker-compose.yml`; this is a local-only tool, so do not expose these ports or reuse the credentials anywhere else.
 
 The ClickHouse tables are created from `infra/clickhouse/initdb/*.sql`, which the image runs only when its data volume is empty. To apply a schema change to an existing setup, run `docker compose down -v` (this deletes all local PostgreSQL and ClickHouse data). Starting ClickHouse once with `CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS=1` reruns every file: it creates new tables and applies new idempotent files (e.g. `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`), but it does not change tables that already exist through their `CREATE TABLE IF NOT EXISTS`.
 
@@ -45,7 +45,7 @@ Runs: `POST /runs` with `{scenarioId, scenarioVersion?, seed, numPaths}` (`seed`
 
 ### Web UI
 
-`npm run dev -w web` serves the UI on http://localhost:5173 and proxies `/api/*` to the API at `LENSYM_API_URL` (default `http://127.0.0.1:3000`). `npm run build -w web` writes `web/dist/`. Charts use Recharts.
+In compose, the `web` service (`web/Dockerfile`: static build served by nginx, non-root, port 8080) proxies `/api/*` to the `api` service, with buffering off for the SSE stream. `npm run dev -w web` serves the UI on http://localhost:5173 and proxies `/api/*` to the API at `LENSYM_API_URL` (default `http://127.0.0.1:3000`). `npm run build -w web` writes `web/dist/`. Charts use Recharts.
 
 ### Result sink
 
