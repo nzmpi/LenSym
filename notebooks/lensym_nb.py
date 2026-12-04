@@ -34,7 +34,9 @@ def run_cli(scenario, out, run_id, paths=50, seed=0):
     """
     cmd = ["cargo", "run", "--release", "-q", "-p", "lensym-cli", "--", "run", str(scenario),
            "--paths", str(paths), "--seed", str(seed), "--out", str(out), "--run-id", run_id]
-    done = subprocess.run(cmd, cwd=REPO / "engine", check=True, capture_output=True, text=True)
+    done = subprocess.run(cmd, cwd=REPO / "engine", capture_output=True, text=True)
+    if done.returncode:
+        raise RuntimeError(done.stderr)
     return json.loads(done.stdout)
 
 
@@ -42,7 +44,7 @@ def _frame(table, rows):
     df = pd.DataFrame(rows)
     for c in U256.get(table, []):
         if c in df:
-            df[c] = df[c].map(int)
+            df[c] = df[c].map(int).astype(object)  # keep Python ints: int64 would wrap on sum()
     return df
 
 
