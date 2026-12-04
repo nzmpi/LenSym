@@ -39,6 +39,10 @@ use metrics::{MAX_SNAPSHOTS, Tracker, usd};
 /// Wad USD to Aave's 8-decimal base currency.
 const WAD_PER_BASE: u64 = 10_000_000_000;
 
+/// Most price ticks, and most oracle heartbeats, per asset over the horizon. A path's
+/// events are held in memory, so a tiny tick or heartbeat would exhaust it.
+pub const MAX_STEPS: u64 = 1_000_000;
+
 /// An invalid scenario: bad input, not a runtime condition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScenarioError {
@@ -124,6 +128,17 @@ impl World {
     /// Validates `scenario` (untrusted JSON), opens its positions at t = 0, and returns the
     /// world with the path's initial events.
     pub fn new(scenario: &Scenario) -> Result<(Self, Vec<(u64, Event)>), ScenarioError> {
+        let interval = scenario.snapshot_interval_ms;
+        if interval == 0 {
+            return Err(invalid("snapshot_interval_ms", "must be > 0"));
+        }
+        // Before the horizon, plus the one at the horizon.
+        if scenario.horizon_ms.div_ceil(interval) >= MAX_SNAPSHOTS {
+            return Err(invalid(
+                "snapshot_interval_ms",
+                "more than 10,000 snapshots",
+            ));
+        }
         let mut configs = Vec::new();
         let mut assets = Vec::new();
         for (i, a) in scenario.assets.iter().enumerate() {
@@ -151,17 +166,16 @@ impl World {
                 via_bridge: oracle.via_bridge,
                 depth: Depth::new(a.liquidity.as_ref())?,
             });
-        }
-        let interval = scenario.snapshot_interval_ms;
-        if interval == 0 {
-            return Err(invalid("snapshot_interval_ms", "must be > 0"));
-        }
-        // Before the horizon, plus the one at the horizon.
-        if scenario.horizon_ms.div_ceil(interval) >= MAX_SNAPSHOTS {
-            return Err(invalid(
-                "snapshot_interval_ms",
-                "more than 10,000 snapshots",
-            ));
+            // Both intervals are > 0: PricePath::new and OracleFeed::new check it.
+            if scenario.horizon_ms / process.tick_interval_ms > MAX_STEPS {
+                return Err(invalid("tick_interval_ms", "more than 1,000,000 ticks"));
+            }
+            if scenario.horizon_ms / oracle.heartbeat_ms > MAX_STEPS {
+                return Err(invalid(
+                    "oracle.heartbeat_ms",
+                    "more than 1,000,000 heartbeats",
+                ));
+            }
         }
         let n_assets = assets.len();
         let pool = AavePool::new(configs).map_err(|e| invalid("assets.reserve", e))?;

@@ -244,4 +244,28 @@ fn invalid_scenarios_are_rejected() {
         &|s| s.withdrawals = vec![withdrawal(0, "lender", "USDC", "0")],
         "withdrawals.amount",
     );
+    // 1 ms over the fixture's 24 h horizon: 86.4M steps, above MAX_STEPS.
+    check(
+        &|s| s.assets[0].price_process.as_mut().unwrap().tick_interval_ms = 1,
+        "tick_interval_ms",
+    );
+    check(
+        &|s| s.assets[1].oracle.as_mut().unwrap().heartbeat_ms = 1,
+        "oracle.heartbeat_ms",
+    );
+}
+
+#[test]
+fn step_limit_is_inclusive() {
+    let mut s = flat();
+    s.horizon_ms = lensym_sim::MAX_STEPS * 100;
+    s.snapshot_interval_ms = s.horizon_ms;
+    for a in &mut s.assets {
+        a.price_process.as_mut().unwrap().tick_interval_ms = 100;
+        a.oracle.as_mut().unwrap().heartbeat_ms = 100;
+    }
+    assert!(World::new(&s).is_ok());
+    s.horizon_ms += 100;
+    s.snapshot_interval_ms = s.horizon_ms;
+    assert_eq!(World::new(&s).err().unwrap().field, "tick_interval_ms");
 }

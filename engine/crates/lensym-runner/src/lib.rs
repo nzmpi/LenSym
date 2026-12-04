@@ -83,8 +83,9 @@ impl std::fmt::Display for RunError {
 impl std::error::Error for RunError {}
 
 /// Runs paths `0..num_paths` on `workers` threads (0 = available parallelism).
-/// `cancel` is checked before each path and each event; `on_progress` gets the number
-/// of paths written so far.
+/// `cancel` is checked before each path and each event, and a panicking worker sets it,
+/// so the other workers stop and the panic comes out of `run` quickly; `on_progress` gets
+/// the number of paths written so far.
 pub fn run(
     scenario: &Scenario,
     master_seed: u64,
@@ -119,11 +120,18 @@ pub fn run(
             let tx = tx.clone();
             let next = &next;
             s.spawn(move || {
+                let _guard = CancelOnPanic(cancel);
                 while !cancel.load(Ordering::Relaxed) {
                     let path = next.fetch_add(1, Ordering::Relaxed);
                     if path >= num_paths {
                         break;
                     }
+                    #[cfg(test)]
+                    assert_ne!(
+                        path,
+                        tests::PANIC_PATH.load(Ordering::Relaxed),
+                        "test panic"
+                    );
                     let (world, initial) = World::new(scenario).expect("validated above");
                     let Some((world, log)) = run_path(
                         world,
@@ -171,6 +179,17 @@ pub fn run(
     }))
 }
 
+/// Sets the flag if dropped while its thread panics.
+struct CancelOnPanic<'a>(&'a AtomicBool);
+
+impl Drop for CancelOnPanic<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 /// Exact nearest-rank quantiles of each metric over the paths.
 fn quantiles(values: &[[U256; 8]]) -> Vec<MetricQuantiles> {
     METRICS
@@ -201,6 +220,41 @@ fn nearest_rank(pct: usize, n: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker panics on this path (none by default).
+    pub(super) static PANIC_PATH: AtomicU32 = AtomicU32::new(u32::MAX);
+
+    struct Count(u32);
+
+    impl ResultSink for Count {
+        fn write_batch(&mut self, _: &PathBatch) -> io::Result<u64> {
+            self.0 += 1;
+            Ok(0)
+        }
+        fn finish(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn worker_panic_stops_the_run() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../scenarios/price-crash.json"
+        );
+        let s: Scenario = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut sink = Count(0);
+        PANIC_PATH.store(3, Ordering::Relaxed);
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run(&s, 42, 10_000, 2, &mut sink, &cancel, |_| {})
+        }));
+        PANIC_PATH.store(u32::MAX, Ordering::Relaxed);
+        assert!(out.is_err());
+        assert!(cancel.load(Ordering::Relaxed));
+        // The other worker stops within its current path, far from all 10,000.
+        assert!(sink.0 < 20, "{}", sink.0);
+    }
 
     #[test]
     fn nearest_rank_matches_definition() {
