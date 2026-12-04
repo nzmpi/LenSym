@@ -201,9 +201,14 @@ function Editor(props: {
   if (!data)
     return (
       <div className="scn-main" aria-busy="true">
-        <h1 ref={heading} tabIndex={-1}>
-          {name}
-        </h1>
+        {/* Same wrappers as the loaded view, so React keeps this h1 (and its focus) when the data arrives. */}
+        <div className="stack">
+          <div className="title-row">
+            <h1 ref={heading} tabIndex={-1}>
+              {name}
+            </h1>
+          </div>
+        </div>
         <span className="sr-only" role="status">Loading {name}…</span>
         <div className="sk" style={{ height: 180 }} />
         <div className="sk" style={{ height: 420 }} />
