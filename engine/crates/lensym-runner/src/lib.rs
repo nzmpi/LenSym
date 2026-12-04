@@ -20,7 +20,7 @@ use lensym_sim::metrics::Summary;
 use lensym_sim::{ScenarioError, World};
 use ruint::aliases::U256;
 
-pub use sink::{FileSink, PathBatch, ResultSink};
+pub use sink::{DETAIL_PATHS, FileSink, PathBatch, ResultSink};
 
 /// Per-path state is allocated up front (about 290 B per path), so `num_paths` is capped.
 pub const MAX_PATHS: u32 = 1_000_000;

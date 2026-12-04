@@ -184,6 +184,23 @@ test("bad input: 400 for bad path / paging, 404 for a path outside the run", asy
   expect((await get(`/runs/${done}/paths/2/events`)).statusCode).toBe(404);
 });
 
+test("paths from DETAIL_PATHS on: 404 that says detail is not stored", async () => {
+  const big = randomUUID();
+  await pool.query(
+    `INSERT INTO runs (id, scenario_id, scenario_version, seed, num_paths, status, started_at, engine_version, git_sha, scenario_hash,
+       finished_at, result_hash, rows_written, metrics)
+     VALUES ($1, 'price-crash', 1, 1, 2000, 'completed', now(), 'v', 'g', $2, now(), $3, 1, $4)`,
+    [big, "a".repeat(64), "b".repeat(64), JSON.stringify(metrics)],
+  );
+  for (const p of ["timeseries", "events", "liquidations"]) {
+    expect((await get(`/runs/${big}/paths/999/${p}`)).statusCode, p).toBe(200);
+    const r = await get(`/runs/${big}/paths/1000/${p}`);
+    expect(r.statusCode, p).toBe(404);
+    expect(r.json().error, p).toMatch(/^detail stored only for paths 0\.\.999/);
+  }
+  await pool.query("DELETE FROM runs WHERE id = $1", [big]);
+});
+
 test("run_id is a bound parameter", async () => {
   // Not a run: rejected by Postgres lookup before ClickHouse, and a quote in the id never reaches SQL text.
   expect((await get(`/runs/${encodeURIComponent("x' OR 1=1 --")}/paths/0/events`)).statusCode).toBe(404);

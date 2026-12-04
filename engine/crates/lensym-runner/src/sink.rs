@@ -5,6 +5,10 @@
 //! `run_id` and `path`; U256 values are base-10 strings. An `events` row holds its
 //! position in the log (`seq`) and the hex prost encoding of the event, so a path's log
 //! (and its hash) can be rebuilt.
+//!
+//! Every path gets its `path_summary` row; only paths below [`DETAIL_PATHS`] also get
+//! `events`, `path_timeseries` and `liquidations` rows. Runs are deterministic, so any
+//! other path is rebuilt from the scenario, seed and path index.
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
@@ -23,11 +27,26 @@ pub struct PathBatch {
     pub metrics: PathMetrics,
 }
 
+/// Paths `0..DETAIL_PATHS` get detail rows (events, timeseries, liquidations); at 1M
+/// paths, detail for all of them would be about 15 billion rows.
+pub const DETAIL_PATHS: u32 = 1_000;
+
+impl PathBatch {
+    /// Whether this path's detail rows are written.
+    pub fn detail(&self) -> bool {
+        self.path < DETAIL_PATHS
+    }
+}
+
 pub trait ResultSink {
     /// Writes one path's rows; returns how many.
     fn write_batch(&mut self, batch: &PathBatch) -> io::Result<u64>;
     /// Makes every written row durable. Called once, also after a cancel.
     fn finish(&mut self) -> io::Result<()>;
+    /// Deletes every row of this run, after it was cancelled or failed. Default: keeps them.
+    fn discard(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 const TABLES: [&str; 4] = ["events", "path_timeseries", "liquidations", "path_summary"];
@@ -84,6 +103,32 @@ impl FileSink {
 impl ResultSink for FileSink {
     fn write_batch(&mut self, b: &PathBatch) -> io::Result<u64> {
         let m = &b.metrics;
+        let s = &m.summary;
+        let strs = |v: &[ruint::aliases::U256]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let row = json!({
+            "deficit": strs(&s.deficit),
+            "deficit_usd": s.deficit_usd.to_string(),
+            "insolvent_debt_usd": s.insolvent_debt_usd.to_string(),
+            "liquidations": s.liquidations,
+            "debt_repaid_usd": s.debt_repaid_usd.to_string(),
+            "collateral_seized_usd": s.collateral_seized_usd.to_string(),
+            "liquidators": s.liquidators.iter().map(|l| json!({
+                "liquidations": l.liquidations,
+                "pnl_usd": l.pnl_usd.to_string(),
+                "wallet": strs(&l.wallet),
+            })).collect::<Vec<_>>(),
+            "min_hf": s.min_hf.to_string(),
+            "max_abs_oracle_error_bps": s.max_abs_oracle_error_bps,
+            "max_staleness_ms": s.max_staleness_ms,
+            "withdrawals_served": s.withdrawals_served,
+            "withdrawals_failed": s.withdrawals_failed,
+            "withdrawals_unserved_usd": s.withdrawals_unserved_usd.to_string(),
+            "log_hash": hex(&b.log.hash()),
+        });
+        self.row(3, b.path, row)?;
+        if !b.detail() {
+            return Ok(1);
+        }
         for (seq, e) in b.log.entries().iter().enumerate() {
             let row =
                 json!({"seq": seq, "time_ms": e.time_ms, "event": hex(&e.event.encode_to_vec())});
@@ -134,29 +179,6 @@ impl ResultSink for FileSink {
             });
             self.row(2, b.path, row)?;
         }
-        let s = &m.summary;
-        let strs = |v: &[ruint::aliases::U256]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let row = json!({
-            "deficit": strs(&s.deficit),
-            "deficit_usd": s.deficit_usd.to_string(),
-            "insolvent_debt_usd": s.insolvent_debt_usd.to_string(),
-            "liquidations": s.liquidations,
-            "debt_repaid_usd": s.debt_repaid_usd.to_string(),
-            "collateral_seized_usd": s.collateral_seized_usd.to_string(),
-            "liquidators": s.liquidators.iter().map(|l| json!({
-                "liquidations": l.liquidations,
-                "pnl_usd": l.pnl_usd.to_string(),
-                "wallet": strs(&l.wallet),
-            })).collect::<Vec<_>>(),
-            "min_hf": s.min_hf.to_string(),
-            "max_abs_oracle_error_bps": s.max_abs_oracle_error_bps,
-            "max_staleness_ms": s.max_staleness_ms,
-            "withdrawals_served": s.withdrawals_served,
-            "withdrawals_failed": s.withdrawals_failed,
-            "withdrawals_unserved_usd": s.withdrawals_unserved_usd.to_string(),
-            "log_hash": hex(&b.log.hash()),
-        });
-        self.row(3, b.path, row)?;
         let rows = b.log.entries().len() + m.snapshots.len() + m.liquidations.len() + 1;
         Ok(rows as u64)
     }

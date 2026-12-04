@@ -5,6 +5,8 @@ import type { Clients } from "./clients.ts";
 import type { Runs } from "./runs.ts";
 
 export const MAX_EVENTS = 1000;
+// The engine stores events, timeseries and liquidations only for paths below this (lensym_runner::DETAIL_PATHS).
+export const DETAIL_PATHS = 1000;
 const U32_MAX = 4294967295;
 
 // A decimal u32 from a path or query string; undefined if it is anything else.
@@ -25,7 +27,7 @@ export function parseKinds(s: unknown) {
 
 // Read-only results of completed runs. Metrics come from Postgres; the rest from ClickHouse.
 export function resultRoutes(app: FastifyInstance, runs: Runs, ch: Clients["clickhouse"]) {
-  // 404 unknown run (or path outside the run), 409 run not completed, 400 bad input; undefined when the reply was sent.
+  // 404 unknown run (or path outside the run, or without stored detail), 409 run not completed, 400 bad input; undefined when the reply was sent.
   const gate = async (reply: FastifyReply, id: string, rawPath?: string) => {
     const run = await runs.get(id);
     if (!run) return void reply.code(404).send({ error: "run not found" });
@@ -34,6 +36,9 @@ export function resultRoutes(app: FastifyInstance, runs: Runs, ch: Clients["clic
     const path = parseU32(rawPath);
     if (path === undefined) return void reply.code(400).send({ error: "path must be an integer from 0 to 4294967295" });
     if (path >= (run.numPaths as number)) return void reply.code(404).send({ error: "path not found" });
+    if (path >= DETAIL_PATHS) {
+      return void reply.code(404).send({ error: `detail stored only for paths 0..${DETAIL_PATHS - 1}; rebuild this path from the run's seed` });
+    }
     return { run, path };
   };
 

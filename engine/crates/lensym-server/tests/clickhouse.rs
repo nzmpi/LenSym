@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use clickhouse::Row;
 use lensym_engine::EventLog;
 use lensym_proto::v1::Scenario;
-use lensym_runner::{FileSink, Outcome, run};
+use lensym_runner::{DETAIL_PATHS, FileSink, Outcome, PathBatch, ResultSink, run};
 use lensym_server::clickhouse_sink::{ClickHouseConfig, ClickHouseSink};
 use lensym_sim::Event;
 use prost::Message;
@@ -28,6 +28,16 @@ struct PathHash {
 struct EventRow {
     time_ms: u64,
     event: bytes::Bytes,
+}
+
+/// Path 0's rows under index DETAIL_PATHS: a summary row only. Returns rows written.
+fn write_beyond_detail(sink: &mut impl ResultSink) -> u64 {
+    let (world, log) = lensym_sim::run(&scenario(), SEED, 0).unwrap();
+    let metrics = world.metrics();
+    let path = DETAIL_PATHS;
+    let rows = sink.write_batch(&PathBatch { path, log, metrics }).unwrap();
+    sink.finish().unwrap();
+    rows
 }
 
 fn scenario() -> Scenario {
@@ -70,18 +80,19 @@ async fn rows_match_file_sink_and_log_hashes() {
 
     // The server calls sinks from a blocking thread of its runtime; do the same.
     let (id, cfg, dir) = (run_id.clone(), config.clone(), root.clone());
-    let (ch, file, file_dir) = tokio::task::spawn_blocking(move || {
+    let (ch, file, file_dir, sink) = tokio::task::spawn_blocking(move || {
         let never = AtomicBool::new(false);
         let s = scenario();
         let mut sink = ClickHouseSink::create(&cfg, &id).unwrap();
         sink.batch_rows = 500; // several flushes mid-run
         let ch = run(&s, SEED, PATHS, 2, &mut sink, &never, |_| {}).unwrap();
-        drop(sink);
+        assert_eq!(write_beyond_detail(&mut sink), 1);
         let err = ClickHouseSink::create(&cfg, &id).err().unwrap();
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         let mut file = FileSink::create(&dir, &id).unwrap();
         let out = run(&s, SEED, PATHS, 2, &mut file, &never, |_| {}).unwrap();
-        (ch, out, file.dir().to_path_buf())
+        assert_eq!(write_beyond_detail(&mut file), 1);
+        (ch, out, file.dir().to_path_buf(), sink)
     })
     .await
     .unwrap();
@@ -114,7 +125,7 @@ async fn rows_match_file_sink_and_log_hashes() {
         assert_eq!(got, want, "{t}");
         total += got.len();
     }
-    assert_eq!(total as u64, summary.rows_written);
+    assert_eq!(total as u64, summary.rows_written + 1);
 
     // Each path's log, rebuilt from events in seq order, has the stored log_hash.
     let hashes: Vec<PathHash> = client
@@ -123,7 +134,7 @@ async fn rows_match_file_sink_and_log_hashes() {
         .fetch_all()
         .await
         .unwrap();
-    assert_eq!(hashes.len(), PATHS as usize);
+    assert_eq!(hashes.len(), PATHS as usize + 1);
     for PathHash {
         path,
         log_hash: hash,
@@ -136,24 +147,42 @@ async fn rows_match_file_sink_and_log_hashes() {
             .fetch_all()
             .await
             .unwrap();
+        // Path DETAIL_PATHS is path 0's log, stored without events.
+        let index = if path == DETAIL_PATHS {
+            assert!(events.is_empty());
+            0
+        } else {
+            path
+        };
         let mut log = EventLog::<Event>::default();
         for EventRow { time_ms, event } in events {
             log.append(time_ms, Event::decode(event).unwrap());
         }
-        assert_eq!(log.hash(), hash, "path {path}");
+        if path != DETAIL_PATHS {
+            assert_eq!(log.hash(), hash, "path {path}");
+        }
         assert_eq!(
             hash,
-            lensym_sim::run(&scenario(), SEED, path).unwrap().1.hash()
+            lensym_sim::run(&scenario(), SEED, index).unwrap().1.hash()
         );
     }
 
+    // discard() deletes the run's rows from every table. The sink (and its runtime)
+    // is dropped on a blocking thread, as it was created.
+    tokio::task::spawn_blocking(move || {
+        let mut sink = sink;
+        sink.discard().unwrap();
+    })
+    .await
+    .unwrap();
     for t in TABLES {
-        client
-            .query(&format!("DELETE FROM {t} WHERE run_id = ?"))
+        let n: u64 = client
+            .query(&format!("SELECT count() FROM {t} WHERE run_id = ?"))
             .bind(&run_id)
-            .execute()
+            .fetch_one()
             .await
             .unwrap();
+        assert_eq!(n, 0, "{t}");
     }
     let _ = std::fs::remove_dir_all(root);
 }

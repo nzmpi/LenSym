@@ -1,6 +1,7 @@
 //! [`ClickHouseSink`]: writes a run's rows to the `lensym` ClickHouse database, in the
 //! tables of `infra/clickhouse/initdb/` (which owns the layout; this never creates
-//! tables). Rows are the same as [`lensym_runner::FileSink`]'s, with U256 as UInt256,
+//! tables). Rows are the same as [`lensym_runner::FileSink`]'s (detail rows only for
+//! paths below [`lensym_runner::DETAIL_PATHS`]), with U256 as UInt256,
 //! `events.event` as the raw prost bytes and `log_hash` as 32 raw bytes.
 //!
 //! Rows are buffered and sent as one INSERT per table every `batch_rows` rows and
@@ -22,8 +23,9 @@ use serde::Serialize;
 use tokio::runtime::Runtime;
 
 pub const DATABASE: &str = "lensym";
-/// Default [`ClickHouseSink::batch_rows`].
-pub const BATCH_ROWS: usize = 50_000;
+/// Default [`ClickHouseSink::batch_rows`]: few, large INSERTs (a 1M-path price-crash run
+/// makes about 65), so MergeTree parts stay few; the buffer stays in the low hundreds of MB.
+pub const BATCH_ROWS: usize = 250_000;
 /// Bounds on each ClickHouse call, so a silent server fails the run instead of
 /// hanging it (cancel is only checked between paths).
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -146,6 +148,14 @@ fn us(v: &[U256]) -> Vec<UInt256> {
     v.iter().map(u).collect()
 }
 
+/// Keeps a client timeout recognizable as `TimedOut`.
+fn io_err(e: clickhouse::error::Error) -> io::Error {
+    match e {
+        clickhouse::error::Error::TimedOut => io::Error::new(io::ErrorKind::TimedOut, e),
+        e => io::Error::other(e),
+    }
+}
+
 fn u32_of(v: usize) -> io::Result<u32> {
     u32::try_from(v).map_err(io::Error::other)
 }
@@ -221,7 +231,7 @@ impl ClickHouseSink {
                 insert(c, "liquidations", &self.liquidations).await?;
                 insert(c, "path_summary", &self.summaries).await
             })
-            .map_err(io::Error::other)?;
+            .map_err(io_err)?;
         self.events.clear();
         self.timeseries.clear();
         self.liquidations.clear();
@@ -269,66 +279,68 @@ impl ResultSink for ClickHouseSink {
     fn write_batch(&mut self, b: &PathBatch) -> io::Result<u64> {
         let (id, path, m) = (&self.run_id, b.path, &b.metrics);
         let before = self.pending();
-        self.events.extend(events(id, path, &b.log)?);
-        self.timeseries.extend(m.snapshots.iter().map(|s| {
-            TimeseriesRow {
-                run_id: id.clone(),
-                path,
-                time_ms: s.time_ms,
-                reserves: s
-                    .reserves
-                    .iter()
-                    .map(|r| {
-                        (
-                            u(&r.supplied),
-                            u(&r.debt),
-                            u(&r.cash),
-                            u(&r.utilisation),
-                            u(&r.liquidity_rate),
-                            u(&r.variable_borrow_rate),
-                            u(&r.deficit),
-                            u(&r.treasury_accrued),
-                            u(&r.treasury_fees),
-                        )
-                    })
-                    .collect(),
-                prices: s
-                    .prices
-                    .iter()
-                    .map(|p| {
-                        (
-                            u(&p.true_price),
-                            u(&p.on_chain_price),
-                            p.error_bps,
-                            p.staleness_ms,
-                        )
-                    })
-                    .collect(),
-                hf_buckets: s
-                    .hf_buckets
-                    .iter()
-                    .map(|h| (h.accounts, u(&h.debt_usd)))
-                    .collect(),
-                liquidatable_debt_usd: u(&s.liquidatable_debt_usd),
-                min_hf: u(&s.min_hf),
+        if b.detail() {
+            self.events.extend(events(id, path, &b.log)?);
+            self.timeseries.extend(m.snapshots.iter().map(|s| {
+                TimeseriesRow {
+                    run_id: id.clone(),
+                    path,
+                    time_ms: s.time_ms,
+                    reserves: s
+                        .reserves
+                        .iter()
+                        .map(|r| {
+                            (
+                                u(&r.supplied),
+                                u(&r.debt),
+                                u(&r.cash),
+                                u(&r.utilisation),
+                                u(&r.liquidity_rate),
+                                u(&r.variable_borrow_rate),
+                                u(&r.deficit),
+                                u(&r.treasury_accrued),
+                                u(&r.treasury_fees),
+                            )
+                        })
+                        .collect(),
+                    prices: s
+                        .prices
+                        .iter()
+                        .map(|p| {
+                            (
+                                u(&p.true_price),
+                                u(&p.on_chain_price),
+                                p.error_bps,
+                                p.staleness_ms,
+                            )
+                        })
+                        .collect(),
+                    hf_buckets: s
+                        .hf_buckets
+                        .iter()
+                        .map(|h| (h.accounts, u(&h.debt_usd)))
+                        .collect(),
+                    liquidatable_debt_usd: u(&s.liquidatable_debt_usd),
+                    min_hf: u(&s.min_hf),
+                }
+            }));
+            for l in &m.liquidations {
+                self.liquidations.push(LiquidationRow {
+                    run_id: id.clone(),
+                    path,
+                    time_ms: l.time_ms,
+                    liquidator: l.liquidator,
+                    borrower: l.borrower,
+                    collateral: u32_of(l.collateral)?,
+                    debt: u32_of(l.debt)?,
+                    debt_repaid: u(&l.debt_repaid),
+                    collateral_seized: u(&l.collateral_seized),
+                    protocol_fee: u(&l.protocol_fee),
+                    bad_debt: l.bad_debt,
+                    debt_repaid_usd: u(&l.debt_repaid_usd),
+                    collateral_seized_usd: u(&l.collateral_seized_usd),
+                });
             }
-        }));
-        for l in &m.liquidations {
-            self.liquidations.push(LiquidationRow {
-                run_id: id.clone(),
-                path,
-                time_ms: l.time_ms,
-                liquidator: l.liquidator,
-                borrower: l.borrower,
-                collateral: u32_of(l.collateral)?,
-                debt: u32_of(l.debt)?,
-                debt_repaid: u(&l.debt_repaid),
-                collateral_seized: u(&l.collateral_seized),
-                protocol_fee: u(&l.protocol_fee),
-                bad_debt: l.bad_debt,
-                debt_repaid_usd: u(&l.debt_repaid_usd),
-                collateral_seized_usd: u(&l.collateral_seized_usd),
-            });
         }
         let s = &m.summary;
         self.summaries.push(SummaryRow {
@@ -362,5 +374,28 @@ impl ResultSink for ClickHouseSink {
 
     fn finish(&mut self) -> io::Result<()> {
         self.flush()
+    }
+
+    fn discard(&mut self) -> io::Result<()> {
+        self.events.clear();
+        self.timeseries.clear();
+        self.liquidations.clear();
+        self.summaries.clear();
+        let c = &self.client;
+        for t in ["events", "path_timeseries", "liquidations", "path_summary"] {
+            // Lightweight DELETE waits for its mutation by default; bound it like an INSERT.
+            self.rt
+                .block_on(tokio::time::timeout(
+                    END_TIMEOUT,
+                    c.query(&format!("DELETE FROM {t} WHERE run_id = ?"))
+                        .bind(&self.run_id)
+                        .execute(),
+                ))
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::TimedOut, "ClickHouse DELETE timed out")
+                })?
+                .map_err(io_err)?;
+        }
+        Ok(())
     }
 }
