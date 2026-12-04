@@ -56,6 +56,20 @@ The engine writes each run's rows to one sink, chosen by `LENSYM_SINK`:
 
 Both sinks write the same rows: a `path_summary` row for every path, and `events`, `path_timeseries` and `liquidations` rows only for paths 0 to 999 (`DETAIL_PATHS`); runs are deterministic, so any other path can be rebuilt from the scenario, seed and path index. Database integration tests are `#[ignore]`d; with `docker compose up postgres clickhouse` running and the variables above set, run `cargo test --workspace -- --ignored` in `engine/`, and, with `DATABASE_URL=postgres://lensym:lensym@127.0.0.1:5432/lensym` also set, `npm run test:integration -w api`.
 
+## Notebooks
+
+`notebooks/` is a uv project (Python 3.14). `notebooks/run_cli.ipynb` builds and runs the `lensym` CLI on a bundled scenario (50 paths), loads the file-sink output and plots it; it needs the Rust toolchain. Shared helpers are in `notebooks/lensym_nb.py` (new notebooks can import it). The last cell loads a completed run from ClickHouse when `CH_RUN_ID` and `LENSYM_CLICKHOUSE_URL`, `LENSYM_CLICKHOUSE_USER`, `LENSYM_CLICKHOUSE_PASSWORD` are set (dev values: `api/.env.example`).
+
+```sh
+cd notebooks
+uv sync
+uv run jupyter lab              # then open run_cli.ipynb
+uv run jupyter nbconvert --execute --to notebook --output-dir /tmp run_cli.ipynb   # headless check
+uv run pytest                   # loader test
+```
+
+Commit notebooks with outputs cleared (`uv run jupyter nbconvert --clear-output --inplace <nb>`). Money values load as exact Python ints (wad, 1e18); divide only for plots. The notebook is not run in CI (it needs a Rust build and Python 3.14).
+
 ## Credits
 
 The protocol model is based on Aave v3. [aave-dao/aave-v3-origin](https://github.com/aave-dao/aave-v3-origin) **v3.7.0** is the parity reference for the Solidity parity tests and the source of the formulas ported to Rust. The Licensed Work (Aave v3.7) is (c) 2026 Aave DAO, represented by its governance smart contracts, and is licensed under the Business Source License 1.1 (Licensor: Aave DAO, represented by its governance smart contracts; see its [LICENSE](https://github.com/aave-dao/aave-v3-origin/blob/v3.7.0/LICENSE)). `engine/crates/lensym-math` and `engine/crates/lensym-aave` port Aave code and `contracts/` (Foundry harness and generated parity vectors) builds on it; all three stay under BUSL-1.1 (see [engine/crates/lensym-math/LICENSE](engine/crates/lensym-math/LICENSE), [engine/crates/lensym-aave/LICENSE](engine/crates/lensym-aave/LICENSE) and [contracts/LICENSE](contracts/LICENSE)); `proto/grpc/health/v1/health.proto` is the gRPC health protocol, vendored unchanged under Apache-2.0 (see its header); everything else is MIT (see [LICENSE](LICENSE)).
