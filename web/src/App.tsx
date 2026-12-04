@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type AnchorHTMLAttributes, type MouseEvent } from "react";
 import { ApiError, api } from "./api.ts";
 import { match, navigate, usePathname, type Route } from "./router.ts";
+import { RunPage } from "./Run.tsx";
 import { Scenarios } from "./Scenarios.tsx";
 
 // An <a> that navigates in-app; modified clicks (new tab, etc.) keep the browser's behaviour.
@@ -90,6 +91,8 @@ export function App() {
         {route.page === "scenarios" ? (
           // The page places its own h1 (beside the version picker).
           <Scenarios name={route.name} heading={heading} />
+        ) : route.page === "run" ? (
+          <RunPage key={route.id} id={route.id} heading={heading} />
         ) : (
           <>
             <h1 ref={heading} tabIndex={-1}>
