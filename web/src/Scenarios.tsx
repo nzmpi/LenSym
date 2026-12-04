@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type Ref } from "react";
 import { ApiError, api, type ScenarioSummary, type ScenarioVersion } from "./api.ts";
 import { Link } from "./App.tsx";
+import { setNavGuard } from "./router.ts";
 import { applyEdits, changes, display, fixedParts, sections } from "./scenarioForm.ts";
 
 const ErrIcon = ({ size = 14 }: { size?: number }) => (
@@ -10,6 +11,7 @@ const ErrIcon = ({ size = 14 }: { size?: number }) => (
   </svg>
 );
 
+const DISCARD = "Discard your unsaved parameter changes?";
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 function ErrorCard({ what, err, retry }: { what: string; err: ApiError; retry: () => void }) {
@@ -46,7 +48,6 @@ export function Scenarios({ name, heading }: { name?: string; heading: Ref<HTMLH
   const [list, setList] = useState<ScenarioSummary[]>();
   const [err, setErr] = useState<ApiError>();
   const [reload, setReload] = useState(0);
-  const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -111,9 +112,6 @@ export function Scenarios({ name, heading }: { name?: string; heading: Ref<HTMLH
             href={`/scenarios/${encodeURIComponent(s.name)}`}
             className="scn"
             aria-current={s.name === cur ? "page" : undefined}
-            onClick={(e) => {
-              if (dirty && s.name !== cur && !confirm("Discard your unsaved parameter changes?")) e.preventDefault();
-            }}
           >
             <span className="scn-name">{s.name}</span>
             <span className="hint">
@@ -127,7 +125,6 @@ export function Scenarios({ name, heading }: { name?: string; heading: Ref<HTMLH
         name={cur}
         latest={list.find((s) => s.name === cur)?.latestVersion}
         heading={heading}
-        onDirty={setDirty}
         onSaved={() => api.scenarios().then(setList, () => {})}
       />
     </div>
@@ -138,7 +135,6 @@ function Editor(props: {
   name: string;
   latest?: number;
   heading: Ref<HTMLHeadingElement>;
-  onDirty: (dirty: boolean) => void;
   onSaved: () => void;
 }) {
   const { name, heading } = props;
@@ -172,8 +168,18 @@ function Editor(props: {
   const latest = Math.max(props.latest ?? 0, data?.version ?? 0);
   const next = latest + 1;
 
-  const { onDirty } = props;
-  useEffect(() => onDirty(changed.length > 0), [onDirty, changed.length]);
+  // Unsaved edits: ask before any in-app navigation, and let the browser warn on reload or close.
+  const dirty = changed.length > 0;
+  useEffect(() => {
+    if (!dirty) return;
+    const unload = (e: BeforeUnloadEvent) => e.preventDefault();
+    setNavGuard(() => confirm(DISCARD));
+    addEventListener("beforeunload", unload);
+    return () => {
+      setNavGuard(undefined);
+      removeEventListener("beforeunload", unload);
+    };
+  }, [dirty]);
 
   if (err && err.status === 404)
     return (
@@ -186,7 +192,7 @@ function Editor(props: {
         </p>
       </div>
     );
-  if (err && !data)
+  if (err)
     return (
       <div className="scn-main">
         <ErrorCard what={name} err={err} retry={() => setRetry(retry + 1)} />
@@ -195,15 +201,17 @@ function Editor(props: {
   if (!data)
     return (
       <div className="scn-main" aria-busy="true">
+        <h1 ref={heading} tabIndex={-1}>
+          {name}
+        </h1>
         <span className="sr-only" role="status">Loading {name}…</span>
-        <div className="sk" style={{ height: 32, width: "40%" }} />
         <div className="sk" style={{ height: 180 }} />
         <div className="sk" style={{ height: 420 }} />
       </div>
     );
 
   const pickVersion = (v: number) => {
-    if (changed.length && !confirm("Discard your unsaved parameter changes?")) return;
+    if (dirty && !confirm(DISCARD)) return;
     setEdits({});
     setTouched({});
     setMsg(undefined);

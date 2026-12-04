@@ -4,15 +4,18 @@
 type Spec = Record<string, any>;
 type Kind = "u32" | "u64" | "wad" | "swad";
 // Spec value = form value × factor.
-export type Field = { key: string; label: string; unit: string; path: (string | number)[]; factor: bigint; kind: Kind; max?: bigint };
+export type Field = { key: string; label: string; unit: string; path: (string | number)[]; factor: bigint; kind: Kind; min?: bigint; max?: bigint };
 export type Section = { title: string; fields: Field[] };
 
 const WAD = 10n ** 18n;
 const PCT_WAD = 10n ** 16n; // 1% as wad
 const MAX: Partial<Record<Kind, bigint>> = { u32: 2n ** 32n - 1n, u64: 2n ** 64n - 1n };
 
-const field = (key: string, label: string, unit: string, path: Field["path"], factor: bigint, kind: Kind, max?: bigint): Field =>
-  ({ key, label, unit, path, factor, kind, max: max ?? MAX[kind] });
+const field = (key: string, label: string, unit: string, path: Field["path"], factor: bigint, kind: Kind, lim: { min?: bigint; max?: bigint } = {}): Field =>
+  ({ key, label, unit, path, factor, kind, min: lim.min, max: lim.max ?? MAX[kind] });
+// The engine's limits (engine lensym-sim lib.rs, lensym-market oracle.rs and liquidity.rs); the API checks only the schema.
+const POSITIVE = { min: 1n };
+export const MAX_SNAPSHOTS = 10_000n;
 
 export function sections(spec: Spec): Section[] {
   const out: Section[] = [
@@ -20,7 +23,7 @@ export function sections(spec: Spec): Section[] {
       title: "General",
       fields: [
         field("horizon", "Horizon", "h", ["horizonMs"], 3_600_000n, "u64"),
-        field("snapshot", "Snapshot interval", "min", ["snapshotIntervalMs"], 60_000n, "u64"),
+        field("snapshot", "Snapshot interval", "min", ["snapshotIntervalMs"], 60_000n, "u64", POSITIVE),
       ],
     },
   ];
@@ -29,11 +32,11 @@ export function sections(spec: Spec): Section[] {
     out.push({
       title: a.symbol || `Asset ${i + 1}`,
       fields: [
-        field(`a${i}.price`, "Initial price", "USD", p("initialPrice"), WAD, "wad"),
+        field(`a${i}.price`, "Initial price", "USD", p("initialPrice"), WAD, "wad", { min: 10n ** 10n }),
         field(`a${i}.vol`, "Volatility", "% per year", p("priceProcess", "gbm", "volatility"), PCT_WAD, "wad"),
         field(`a${i}.drift`, "Drift", "% per year", p("priceProcess", "gbm", "drift"), PCT_WAD, "swad"),
-        field(`a${i}.depth`, "Liquidity depth", "USD per 1% move", p("liquidity", "depthUsd"), WAD, "wad"),
-        field(`a${i}.heartbeat`, "Oracle heartbeat", "s", p("oracle", "heartbeatMs"), 1000n, "u64"),
+        field(`a${i}.depth`, "Liquidity depth", "USD per 1% move", p("liquidity", "depthUsd"), WAD, "wad", POSITIVE),
+        field(`a${i}.heartbeat`, "Oracle heartbeat", "s", p("oracle", "heartbeatMs"), 1000n, "u64", POSITIVE),
         field(`a${i}.deviation`, "Oracle deviation threshold", "%", p("oracle", "deviationThresholdBps"), 100n, "u32"),
         field(`a${i}.latency`, "Oracle latency", "s", p("oracle", "latencyMs"), 1000n, "u64"),
       ],
@@ -44,7 +47,7 @@ export function sections(spec: Spec): Section[] {
       title: "Bridge",
       fields: [
         field("bridge.delay", "Bridge delay", "min", ["bridge", "delayMs"], 60_000n, "u64"),
-        field("bridge.drop", "Drop probability", "%", ["bridge", "dropProbability"], PCT_WAD, "wad", WAD),
+        field("bridge.drop", "Drop probability", "%", ["bridge", "dropProbability"], PCT_WAD, "wad", { max: WAD }),
       ],
     });
   return out;
@@ -86,20 +89,28 @@ export function parse(text: string, f: Field): { value: string | number } | { er
   const d = 10n ** BigInt(frac.length);
   if (n % d !== 0n) return { error: `Too many decimal places for ${f.unit}.` };
   const v = n / d;
+  if (f.min !== undefined && v < f.min) return { error: f.min === 1n ? "Must be more than 0." : `At least ${format(f.min, f.factor)}.` };
   if (f.max !== undefined && v > f.max) return { error: `At most ${format(f.max, f.factor)}.` };
   return { value: f.kind === "u32" ? Number(v) : String(v) };
 }
 
 // Edits that differ from the spec's own value, by field key.
+// So "24.0" for 24 is no change; an edit that doesn't parse is one.
 export function changes(spec: Spec, fields: Field[], edits: Record<string, string>) {
-  return fields.filter((f) => edits[f.key] !== undefined && edits[f.key] !== display(spec, f));
+  return fields.filter((f) => {
+    const e = edits[f.key];
+    if (e === undefined || e === display(spec, f)) return false;
+    const r = parse(e, f);
+    return "error" in r || String(r.value) !== (String(get(spec, f.path) ?? "0") || "0");
+  });
 }
 
 // A copy of `spec` with the changed fields set, or the errors by field key. Unchanged fields keep their stored value.
 export function applyEdits(spec: Spec, fields: Field[], edits: Record<string, string>): { spec: Spec } | { errors: Record<string, string> } {
   const out = structuredClone(spec);
   const errors: Record<string, string> = {};
-  for (const f of changes(spec, fields, edits)) {
+  const changed = changes(spec, fields, edits);
+  for (const f of changed) {
     const r = parse(edits[f.key], f);
     if ("error" in r) {
       errors[f.key] = r.error;
@@ -108,6 +119,14 @@ export function applyEdits(spec: Spec, fields: Field[], edits: Record<string, st
     let o = out;
     for (const k of f.path.slice(0, -1)) o = o[k] ??= {};
     o[f.path[f.path.length - 1]] = r.value;
+  }
+  // Snapshots at 0, interval, ... before the horizon plus one at it: the engine allows fewer than 10,000.
+  const keys = changed.map((f) => f.key);
+  const on = keys.includes("snapshot") ? "snapshot" : keys.includes("horizon") ? "horizon" : undefined;
+  if (on && !errors.horizon && !errors.snapshot) {
+    const h = BigInt(out.horizonMs ?? 0);
+    const i = BigInt(out.snapshotIntervalMs ?? 0);
+    if (i > 0n && (h + i - 1n) / i >= MAX_SNAPSHOTS) errors[on] = "Over 10,000 snapshots: use a shorter horizon or a longer interval.";
   }
   return Object.keys(errors).length ? { errors } : { spec: out };
 }

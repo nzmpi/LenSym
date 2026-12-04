@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { applyEdits, display, fixedParts, format, parse, sections } from "./scenarioForm.ts";
+import { applyEdits, changes, display, fixedParts, format, parse, sections } from "./scenarioForm.ts";
 
 const spec = JSON.parse(readFileSync(new URL("../../scenarios/bridge-outage.json", import.meta.url), "utf8"));
 const fields = sections(spec).flatMap((s) => s.fields);
@@ -52,4 +52,24 @@ test("fixedParts lists what the form leaves alone", () => {
     "WETH oracle via bridge",
     "Bridge halt 5 h to 11 h",
   ]);
+});
+
+test("the engine's limits are checked before saving", () => {
+  expect(parse("0", f("snapshot"))).toEqual({ error: "Must be more than 0." });
+  expect(parse("0", f("a0.heartbeat"))).toEqual({ error: "Must be more than 0." });
+  expect(parse("0", f("a0.depth"))).toEqual({ error: "Must be more than 0." });
+  expect(parse("0.000000009", f("a0.price"))).toEqual({ error: "At least 0.00000001." });
+  expect(parse("0.00000001", f("a0.price"))).toEqual({ value: "10000000000" });
+  expect(parse("0", f("a0.latency"))).toEqual({ value: "0" });
+  // ceil(horizon / interval) must stay under 10,000; the error goes on the field that changed.
+  expect(applyEdits(spec, fields, { snapshot: "0.1" })).toEqual({
+    errors: { snapshot: "Over 10,000 snapshots: use a shorter horizon or a longer interval." },
+  });
+  expect(applyEdits(spec, fields, { horizon: "834" })).toHaveProperty("errors.horizon"); // 10,008 at 5 min
+  expect(applyEdits(spec, fields, { horizon: "833.25" })).toHaveProperty("spec"); // 9,999
+});
+
+test("an edit equal to the stored value is no change", () => {
+  expect(changes(spec, fields, { horizon: "24.0", "a0.deviation": "0.50", "bridge.drop": "0" })).toEqual([]);
+  expect(changes(spec, fields, { horizon: "x" }).map((x) => x.key)).toEqual(["horizon"]);
 });

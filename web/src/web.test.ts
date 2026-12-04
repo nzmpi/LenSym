@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { ApiError, api } from "./api.ts";
-import { match } from "./router.ts";
+import { match, navigate, setNavGuard } from "./router.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -36,4 +36,18 @@ test("requests go under /api with encoded params and a JSON body", async () => {
   expect(url).toBe("/api/runs");
   expect(init!.method).toBe("POST");
   expect(JSON.parse(init!.body as string).seed).toBe("18446744073709551615");
+});
+
+test("a nav guard can cancel in-app navigation", () => {
+  const loc = { pathname: "/scenarios/a" };
+  const pushState = vi.fn((_s: unknown, _t: string, to: string) => void (loc.pathname = to));
+  vi.stubGlobal("location", loc);
+  vi.stubGlobal("history", { pushState });
+  setNavGuard(() => false);
+  navigate("/scenarios/b");
+  expect(pushState).not.toHaveBeenCalled();
+  setNavGuard(() => true);
+  navigate("/scenarios/b");
+  expect(loc.pathname).toBe("/scenarios/b");
+  setNavGuard(undefined);
 });
