@@ -213,7 +213,7 @@ impl<S: ResultSink + Send + 'static> Inner<S> {
         }));
         run.state
             .send_modify(|s| s.progress.paths_completed = completed);
-        match result {
+        let update = match result {
             Ok(Ok(Outcome::Completed(summary))) => Update::Summary(summary),
             Ok(Ok(Outcome::Cancelled { .. })) => Update::Cancelled(RunCancelled {}),
             Ok(Err(e)) => failure(e.to_string()),
@@ -227,6 +227,20 @@ impl<S: ResultSink + Send + 'static> Inner<S> {
                     .unwrap_or_default();
                 failure(format!("engine panic: {msg}"))
             }
+        };
+        if matches!(update, Update::Summary(_)) {
+            return update;
+        }
+        // A cancelled or failed run's partial rows are deleted; if that fails the run
+        // fails, so its rows are not mistaken for a clean cancel.
+        let ended = match &update {
+            Update::Failure(f) => f.message.clone(),
+            _ => "cancelled".into(),
+        };
+        match catch_unwind(AssertUnwindSafe(|| sink.discard())) {
+            Ok(Ok(())) => update,
+            Ok(Err(e)) => failure(format!("{ended}; deleting partial rows failed: {e}")),
+            Err(_) => failure(format!("{ended}; deleting partial rows panicked")),
         }
     }
 }

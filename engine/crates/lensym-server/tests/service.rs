@@ -1,7 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use lensym_engine::hex;
 use lensym_proto::v1::engine_service_client::EngineServiceClient;
@@ -268,6 +268,12 @@ async fn sink_failures_and_panics_end_in_run_failure() {
     };
     assert!(failure.message.contains("boom"), "{failure:?}");
     assert!(
+        failure
+            .message
+            .contains("deleting partial rows failed: delete refused"),
+        "{failure:?}"
+    );
+    assert!(
         finished.load(Ordering::SeqCst),
         "sink finished after the panic"
     );
@@ -286,6 +292,45 @@ impl ResultSink for Panicky {
         self.0.store(true, Ordering::SeqCst);
         Ok(())
     }
+    fn discard(&mut self) -> io::Result<()> {
+        Err(io::Error::other("delete refused"))
+    }
+}
+
+/// Counts discards.
+struct Discards(Arc<AtomicU32>);
+
+impl ResultSink for Discards {
+    fn write_batch(&mut self, _: &PathBatch) -> io::Result<u64> {
+        Ok(1)
+    }
+    fn finish(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    fn discard(&mut self) -> io::Result<()> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn cancelled_runs_discard_their_rows_completed_runs_keep_them() {
+    let discards = Arc::new(AtomicU32::new(0));
+    let d = discards.clone();
+    let (mut c, _) = serve(Arc::new(move |_: &str| Ok(Discards(d.clone()))), 10).await;
+    c.start_run(req("done", 2)).await.unwrap();
+    let updates = stream(&mut c, "done").await.unwrap();
+    assert!(matches!(terminal(&updates), Update::Summary(_)));
+    assert_eq!(discards.load(Ordering::SeqCst), 0);
+
+    let mut s = start_long(&mut c, "long").await;
+    cancel(&mut c, "long").await;
+    let mut rest = Vec::new();
+    while let Some(m) = s.message().await.unwrap() {
+        rest.push(m.update.unwrap());
+    }
+    assert_eq!(terminal(&rest), &Update::Cancelled(Default::default()));
+    assert_eq!(discards.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

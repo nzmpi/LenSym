@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use lensym_engine::result_hash;
 use lensym_proto::v1::{RunSummary, Scenario};
-use lensym_runner::{FileSink, MAX_PATHS, Outcome, PathBatch, ResultSink, RunError, run};
+use lensym_runner::{
+    DETAIL_PATHS, FileSink, MAX_PATHS, Outcome, PathBatch, ResultSink, RunError, run,
+};
 
 const PATHS: u32 = 6;
 const SEED: u64 = 42;
@@ -112,6 +114,30 @@ fn cancel_stops_and_keeps_written_paths() {
             rows_written: 0
         }
     );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn only_the_first_paths_get_detail_rows() {
+    let s = scenario();
+    let root = tmp("detail");
+    let mut sink = FileSink::create(&root, "d").unwrap();
+    let mut rows = 0;
+    for path in [DETAIL_PATHS - 1, DETAIL_PATHS] {
+        // The same log under two indices: only the index decides.
+        let (world, log) = lensym_sim::run(&s, SEED, 0).unwrap();
+        let metrics = world.metrics();
+        rows += sink.write_batch(&PathBatch { path, log, metrics }).unwrap();
+    }
+    sink.finish().unwrap();
+    let t = tables(sink.dir());
+    assert_eq!(rows, t.iter().map(Vec::len).sum::<usize>() as u64);
+    assert_eq!(t[3].len(), 2);
+    let tag = format!("\"path\":{}", DETAIL_PATHS - 1);
+    for detail in &t[..3] {
+        assert!(!detail.is_empty());
+        assert!(detail.iter().all(|l| l.contains(&tag)));
+    }
     let _ = std::fs::remove_dir_all(root);
 }
 
