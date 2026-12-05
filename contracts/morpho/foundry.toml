@@ -11,6 +11,7 @@ optimizer = true
 optimizer_runs = 999999
 remappings = [
   "morpho-blue/=lib/morpho-blue/src/",
+  "morpho-blue-mocks/=lib/morpho-blue/test/mocks/",
   "forge-std/=lib/morpho-blue/lib/forge-std/src/",
 ]
 fs_permissions = [{ access = "read-write", path = "./vectors" }]
