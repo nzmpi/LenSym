@@ -65,10 +65,16 @@ jobs:
           forge test
           forge script script/GenerateVectors.s.sol
           forge script script/GeneratePoolVectors.s.sol
+      - working-directory: contracts/morpho
+        run: |
+          forge fmt --check
+          forge build
+          forge test
+          forge script script/GenerateVectors.s.sol
       # Committed vectors must match a fresh run; -N makes new untracked files show in the diff.
       - run: |
-          git add -N contracts/vectors
-          git diff --exit-code contracts/vectors
+          git add -N contracts/vectors contracts/morpho/vectors
+          git diff --exit-code contracts/vectors contracts/morpho/vectors
 
   node:
     runs-on: ubuntu-latest
