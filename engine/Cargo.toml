@@ -5,6 +5,7 @@ members = [
     "crates/lensym-engine",
     "crates/lensym-market",
     "crates/lensym-math",
+    "crates/lensym-morpho",
     "crates/lensym-protocol",
     "crates/lensym-proto",
     "crates/lensym-runner",
