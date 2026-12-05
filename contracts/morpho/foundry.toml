@@ -1,0 +1,23 @@
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+libs = ["lib"]
+# Match morpho-blue's own compiler settings for Morpho.sol and AdaptiveCurveIrm.
+solc = "0.8.19"
+evm_version = "paris"
+via_ir = true
+optimizer = true
+optimizer_runs = 999999
+remappings = [
+  "morpho-blue/=lib/morpho-blue/src/",
+  "forge-std/=lib/morpho-blue/lib/forge-std/src/",
+]
+fs_permissions = [{ access = "read-write", path = "./vectors" }]
+# The generator queues thousands of cases in storage, far above the default 2^30 script gas limit.
+gas_limit = "18446744073709551615"
+
+[lint]
+# Gas is irrelevant in the harness, the generator writes files by design, and int256 values
+# deliberately travel as their two's complement uint256.
+exclude_lints = ["asm-keccak256", "unsafe-cheatcode", "unsafe-typecast"]
