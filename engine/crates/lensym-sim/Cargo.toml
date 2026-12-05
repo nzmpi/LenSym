@@ -10,6 +10,7 @@ lensym-aave = { path = "../lensym-aave" }
 lensym-engine = { path = "../lensym-engine" }
 lensym-market = { path = "../lensym-market" }
 lensym-proto = { path = "../lensym-proto" }
+lensym-protocol = { path = "../lensym-protocol" }
 ruint = "=1.21.1"
 rand_chacha = "=0.10.0"
 sha2 = "=0.11.2"

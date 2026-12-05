@@ -37,7 +37,9 @@ use crate::token_math::{
     a_token_balance, a_token_burn_scaled, a_token_mint_scaled, v_token_balance,
     v_token_burn_scaled, v_token_mint_scaled,
 };
-use crate::{AccountData, AccountId, Error, Liquidation, Protocol, ReserveId};
+use crate::{
+    AccountData, AccountId, Error, Liquidation, Position, Protocol, ReserveId, ReserveState,
+};
 
 /// A reserve's risk configuration. Percentages in bps.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,6 +172,16 @@ impl AavePool {
     /// The account's positions, one per reserve; `None` if it never interacted.
     pub fn user(&self, account: AccountId) -> Option<&[UserReserve]> {
         self.users.get(&account).map(Vec::as_slice)
+    }
+
+    /// (liquidity index, debt index) of `reserve` at `now_ms`, saturating on overflow (only
+    /// reachable with absurd rates).
+    fn indexes(&self, now_ms: u64, reserve: ReserveId) -> (U256, U256) {
+        let (d, now) = (&self.reserves[reserve].data, block_timestamp(now_ms));
+        (
+            d.normalized_income(now).unwrap_or(U256::MAX),
+            d.normalized_debt(now).unwrap_or(U256::MAX),
+        )
     }
 
     fn check_reserve(&self, id: ReserveId) -> Result<(), Error> {
@@ -717,6 +729,81 @@ impl Protocol for AavePool {
         prices: &[U256],
     ) -> Result<AccountData, Error> {
         self.account_data_at(block_timestamp(now_ms), account, prices)
+    }
+
+    /// aToken balance as `supplied`, and as `collateral` if enabled; variable debt.
+    fn position(&self, now_ms: u64, account: AccountId, reserve: ReserveId) -> Position {
+        let (income, debt_index) = self.indexes(now_ms, reserve);
+        let u = self
+            .user(account)
+            .map_or_else(UserReserve::default, |u| u[reserve].clone());
+        let supplied = a_token_balance(u.scaled_a_token, income).unwrap_or(U256::MAX);
+        Position {
+            supplied,
+            collateral: if u.collateral { supplied } else { U256::ZERO },
+            debt: v_token_balance(u.scaled_debt, debt_index).unwrap_or(U256::MAX),
+        }
+    }
+
+    /// Cash is the virtual underlying balance; treasury amounts are aToken balances.
+    fn reserve_state(&self, now_ms: u64, reserve: ReserveId) -> ReserveState {
+        let (income, debt_index) = self.indexes(now_ms, reserve);
+        let r = &self.reserves[reserve];
+        let d = &r.data;
+        let tokens = |scaled| a_token_balance(scaled, income).unwrap_or(U256::MAX);
+        ReserveState {
+            supplied: tokens(d.scaled_a_token_supply),
+            debt: v_token_balance(d.scaled_variable_debt, debt_index).unwrap_or(U256::MAX),
+            cash: d.virtual_underlying_balance,
+            liquidity_rate: d.current_liquidity_rate,
+            variable_borrow_rate: d.current_variable_borrow_rate,
+            deficit: d.deficit,
+            treasury_accrued: tokens(d.accrued_to_treasury),
+            treasury_fees: tokens(r.treasury_scaled),
+        }
+    }
+
+    /// Every collateral-enabled reserve with every reserve in debt, by reserve id.
+    fn liquidation_pairs(&self, borrower: AccountId) -> Vec<(ReserveId, ReserveId)> {
+        let Some(user) = self.user(borrower) else {
+            return Vec::new();
+        };
+        let collateral = (0..user.len()).filter(|&c| user[c].collateral);
+        collateral
+            .flat_map(|c| {
+                (0..user.len())
+                    .filter(|&d| !user[d].scaled_debt.is_zero())
+                    .map(move |d| (c, d))
+            })
+            .collect()
+    }
+
+    fn hash_state(&self, accounts: AccountId, put: &mut dyn FnMut(U256)) {
+        for r in &self.reserves {
+            let d = &r.data;
+            for x in [
+                d.liquidity_index,
+                d.variable_borrow_index,
+                d.current_liquidity_rate,
+                d.current_variable_borrow_rate,
+                U256::from(d.last_update_timestamp),
+                d.accrued_to_treasury,
+                d.virtual_underlying_balance,
+                d.deficit,
+                d.scaled_a_token_supply,
+                d.scaled_variable_debt,
+                r.treasury_scaled,
+            ] {
+                put(x);
+            }
+        }
+        for account in 0..accounts {
+            for u in self.user(account).unwrap_or_default() {
+                put(u.scaled_a_token);
+                put(u.scaled_debt);
+                put(U256::from(u.collateral as u8));
+            }
+        }
     }
 }
 

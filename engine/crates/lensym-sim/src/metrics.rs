@@ -9,9 +9,7 @@
 //!   steps and oracle arrivals, and staleness peaks just before an arrival or at the
 //!   horizon, which is where they are tracked.
 
-use lensym_aave::liquidation::HEALTH_FACTOR_LIQUIDATION_THRESHOLD;
-use lensym_aave::token_math::{a_token_balance, v_token_balance};
-use lensym_aave::{AccountId, Protocol, U256};
+use lensym_protocol::{AccountId, HEALTH_FACTOR_LIQUIDATION_THRESHOLD, Protocol, U256};
 use ruint::uint;
 
 use crate::World;
@@ -173,71 +171,42 @@ struct AccountValue {
     debt_usd: U256,
 }
 
-impl World {
-    /// Token units per reserve: (liquidity index, debt index) at `now_ms`, saturating on
-    /// overflow (only reachable with absurd rates).
-    fn indexes(&self, now_ms: u64) -> Vec<(U256, U256)> {
-        let now = now_ms / 1000;
-        self.pool
-            .reserves()
-            .iter()
-            .map(|r| {
-                (
-                    r.data.normalized_income(now).unwrap_or(U256::MAX),
-                    r.data.normalized_debt(now).unwrap_or(U256::MAX),
-                )
-            })
-            .collect()
-    }
-
-    fn account_value(&self, account: AccountId, idx: &[(U256, U256)]) -> AccountValue {
+impl<P: Protocol + Clone> World<P> {
+    /// The account's collateral and debt at `now_ms`, wad USD at true prices.
+    fn account_value(&self, now_ms: u64, account: AccountId) -> AccountValue {
         let mut v = AccountValue {
             collateral_usd: U256::ZERO,
             debt_usd: U256::ZERO,
         };
-        let Some(user) = self.pool.user(account) else {
-            return v;
-        };
-        for (i, (u, r)) in user.iter().zip(self.pool.reserves()).enumerate() {
-            let price = self.assets[i].true_price;
-            if u.collateral {
-                let c = a_token_balance(u.scaled_a_token, idx[i].0).unwrap_or(U256::MAX);
-                v.collateral_usd = v.collateral_usd.saturating_add(usd(c, price, r.unit));
-            }
-            let d = v_token_balance(u.scaled_debt, idx[i].1).unwrap_or(U256::MAX);
-            v.debt_usd = v.debt_usd.saturating_add(usd(d, price, r.unit));
+        for (i, a) in self.assets.iter().enumerate() {
+            let p = self.pool.position(now_ms, account, i);
+            let value = |x| usd(x, a.true_price, a.unit);
+            v.collateral_usd = v.collateral_usd.saturating_add(value(p.collateral));
+            v.debt_usd = v.debt_usd.saturating_add(value(p.debt));
         }
         v
     }
 
     /// The state at `now_ms`, read only.
     pub(crate) fn snapshot(&self, now_ms: u64) -> Snapshot {
-        let idx = self.indexes(now_ms);
-        let reserves = self
-            .pool
-            .reserves()
-            .iter()
-            .zip(&idx)
-            .map(|(r, &(income, debt_index))| {
-                let d = &r.data;
-                let tokens = |scaled| a_token_balance(scaled, income).unwrap_or(U256::MAX);
-                let debt = v_token_balance(d.scaled_variable_debt, debt_index).unwrap_or(U256::MAX);
-                let cash = d.virtual_underlying_balance;
-                let total = cash.saturating_add(debt);
+        let reserves = (0..self.assets.len())
+            .map(|i| {
+                let r = self.pool.reserve_state(now_ms, i);
+                let total = r.cash.saturating_add(r.debt);
                 ReserveSnapshot {
-                    supplied: tokens(d.scaled_a_token_supply),
-                    debt,
-                    cash,
+                    supplied: r.supplied,
+                    debt: r.debt,
+                    cash: r.cash,
                     utilisation: if total.is_zero() {
                         U256::ZERO
                     } else {
-                        debt.saturating_mul(RAY) / total
+                        r.debt.saturating_mul(RAY) / total
                     },
-                    liquidity_rate: d.current_liquidity_rate,
-                    variable_borrow_rate: d.current_variable_borrow_rate,
-                    deficit: d.deficit,
-                    treasury_accrued: tokens(d.accrued_to_treasury),
-                    treasury_fees: tokens(r.treasury_scaled),
+                    liquidity_rate: r.liquidity_rate,
+                    variable_borrow_rate: r.variable_borrow_rate,
+                    deficit: r.deficit,
+                    treasury_accrued: r.treasury_accrued,
+                    treasury_fees: r.treasury_fees,
                 }
             })
             .collect();
@@ -256,7 +225,7 @@ impl World {
         let mut min_hf = U256::MAX;
         let pool_prices = self.pool_prices();
         for account in 0..self.accounts.len() as AccountId {
-            let v = self.account_value(account, &idx);
+            let v = self.account_value(now_ms, account);
             if v.debt_usd.is_zero() {
                 continue;
             }
@@ -303,19 +272,17 @@ impl World {
         let end = self.horizon_ms;
         let mut snapshots = self.tracker.snapshots.clone();
         snapshots.push(self.snapshot(end));
-        let reserves = self.pool.reserves();
-
-        let deficit: Vec<U256> = reserves.iter().map(|r| r.data.deficit).collect();
+        let deficit: Vec<U256> = (0..self.assets.len())
+            .map(|i| self.pool.reserve_state(end, i).deficit)
+            .collect();
         let deficit_usd = deficit
             .iter()
-            .zip(reserves)
             .zip(&self.assets)
-            .fold(U256::ZERO, |s, ((&d, r), a)| {
-                s.saturating_add(usd(d, a.true_price, r.unit))
+            .fold(U256::ZERO, |s, (&d, a)| {
+                s.saturating_add(usd(d, a.true_price, a.unit))
             });
-        let idx = self.indexes(end);
         let insolvent_debt_usd = (0..self.accounts.len() as AccountId)
-            .map(|a| self.account_value(a, &idx))
+            .map(|a| self.account_value(end, a))
             .fold(U256::ZERO, |s, v| {
                 s.saturating_add(v.debt_usd.saturating_sub(v.collateral_usd))
             });

@@ -25,8 +25,10 @@ pub const CLOSE_FACTOR_HF_THRESHOLD: U256 = uint!(950_000_000_000_000_000_U256);
 pub const MIN_BASE_MAX_CLOSE_FACTOR_THRESHOLD: U256 = uint!(200_000_000_000_U256);
 /// `MIN_LEFTOVER_BASE` (L64): half of the above.
 pub const MIN_LEFTOVER_BASE: U256 = uint!(100_000_000_000_U256);
-/// `ValidationLogic.HEALTH_FACTOR_LIQUIDATION_THRESHOLD` (ValidationLogic.sol L32): 1.0 wad.
-pub const HEALTH_FACTOR_LIQUIDATION_THRESHOLD: U256 = uint!(1_000_000_000_000_000_000_U256);
+/// `ValidationLogic.HEALTH_FACTOR_LIQUIDATION_THRESHOLD` (ValidationLogic.sol L32): 1.0 wad,
+/// the [`crate::Protocol`] threshold.
+pub const HEALTH_FACTOR_LIQUIDATION_THRESHOLD: U256 =
+    lensym_protocol::HEALTH_FACTOR_LIQUIDATION_THRESHOLD;
 
 /// The close factor block of `executeLiquidationCall` (L258-L278): the most debt of this
 /// reserve one liquidation may repay. The whole reserve debt, unless the reserve's collateral

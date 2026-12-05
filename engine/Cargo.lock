@@ -1584,6 +1584,7 @@ name = "lensym-aave"
 version = "0.1.0"
 dependencies = [
  "lensym-math",
+ "lensym-protocol",
  "ruint",
  "serde_json",
 ]
@@ -1642,6 +1643,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lensym-protocol"
+version = "0.1.0"
+dependencies = [
+ "ruint",
+]
+
+[[package]]
 name = "lensym-runner"
 version = "0.1.0"
 dependencies = [
@@ -1682,6 +1690,7 @@ dependencies = [
  "lensym-engine",
  "lensym-market",
  "lensym-proto",
+ "lensym-protocol",
  "prost",
  "rand_chacha 0.10.0",
  "ruint",
