@@ -173,8 +173,8 @@ contract GenerateScenarios is Script, ScenarioEngine {
         _end();
     }
 
-    /// LLTV 38.5%: the LIF is capped at 1.15; seizing more than the collateral panics; seizing all of
-    /// it turns the rest of the debt into bad debt.
+    /// LLTV 38.5%: the LIF is capped at 1.15; seizing more than the debt covers panics (borrow shares
+    /// underflow); seizing all of the collateral turns the rest of the debt into bad debt.
     function _cappedLifBadDebt() private {
         string memory m = "m";
         MarketSpec[] memory ms = new MarketSpec[](1);
@@ -287,6 +287,8 @@ contract GenerateScenarios is Script, ScenarioEngine {
         _ok("accrue-full-after-10-years", "accrueInterest", ALICE, _a(full));
         _ok("liquidate-all-collateral-bad-debt", "liquidate", LIQUIDATOR, _a(full, BORROWER, _u(2_000e18), "0"));
         require(_pos(full, BORROWER).borrowShares == 0, "bad debt");
+        _ok("warp-1-year-after-bad-debt", "warp", "", _a(_u(365 days)));
+        _ok("accrue-full-orphan-borrow", "accrueInterest", ALICE, _a(full));
         _ok("accrue-idle-after-10-years", "accrueInterest", ALICE, _a(idle));
         require(_rateAtTarget(idle) == ConstantsLib.MIN_RATE_AT_TARGET, "rate at target stays min");
         _end();

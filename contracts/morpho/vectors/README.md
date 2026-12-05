@@ -142,6 +142,10 @@ share loan token, collateral token and oracle: key them by name.
 
 Markets are not created in the setup: `createMarket` is a step.
 
+`createMarket` sets `lastUpdate = timestamp` and, for `adaptiveCurve`, calls the IRM once with 0
+elapsed, setting `rateAtTarget` to 4%/year (1268391679). Amounts are raw token units (the mocks have
+no decimals); `price` is loan units per collateral unit times 1e36.
+
 ### Steps
 
 `sender` is the account that calls Morpho. `args` by `action` (account/market/oracle args are
@@ -166,6 +170,20 @@ names; the empty `data` callback argument is never used):
   `"insufficient liquidity"`, `"position is healthy"`, `"transferFrom reverted"` when the
   ERC20Mock transfer fails), or `"Panic(<code in decimal>)"` (`"Panic(17)"` = arithmetic
   over/underflow). On a revert `returns` is `[]` and the state is unchanged.
+
+  The messages used, by `ErrorsLib` name (`src/libraries/ErrorsLib.sol`):
+
+  | `revert` | `ErrorsLib` |
+  |---|---|
+  | `inconsistent input` | `INCONSISTENT_INPUT` |
+  | `insufficient liquidity` | `INSUFFICIENT_LIQUIDITY` |
+  | `insufficient collateral` | `INSUFFICIENT_COLLATERAL` |
+  | `already set` | `ALREADY_SET` |
+  | `max fee exceeded` | `MAX_FEE_EXCEEDED` |
+  | `not owner` | `NOT_OWNER` |
+  | `position is healthy` | `HEALTHY_POSITION` |
+  | `transferFrom reverted` | `TRANSFER_FROM_REVERTED` |
+
 - `state`, after the step: `timestamp`; for every market, the full `Market` struct plus the IRM's
   `rateAtTarget(id)` (an `int256`, `"0"` for an `irm: none` market and before `createMarket`);
   `Position` for every (market, account in `accounts`); the token balance of every
@@ -184,7 +202,7 @@ Accrual is lazy, as in Morpho: a `warp` changes only `timestamp`; interest accru
 | LIF uncapped | `health_boundary_no_irm` (86%): `liquidate-repaid-shares-uncapped-lif`, `liquidate-seized-assets-uncapped-lif`; `two_markets_same_tokens` (62.5%, 86%); `rate_at_target_bounds` (94.5%) |
 | Liquidation, `seizedAssets` mode | `liquidate-seized-assets-uncapped-lif`, `liquidate-capped-lif`, `liquidate-86-seized-assets` |
 | Liquidation, `repaidShares` mode | `liquidate-repaid-shares-uncapped-lif`, `liquidate-625-repaid-shares` |
-| Bad debt when collateral reaches 0 | `capped_lif_bad_debt`: `liquidate-all-collateral-bad-debt`; `rate_at_target_bounds`: `liquidate-all-collateral-bad-debt` (leaves `totalBorrowAssets` = 234730 with `totalBorrowShares` = 0, from the `toAssetsUp` rounding of the bad-debt shares) |
+| Bad debt when collateral reaches 0 | `capped_lif_bad_debt`: `liquidate-all-collateral-bad-debt`; `rate_at_target_bounds`: `liquidate-all-collateral-bad-debt` (leaves `totalBorrowAssets` = 234730 with `totalBorrowShares` = 0, from the `toAssetsUp` rounding of the bad-debt shares; `warp-1-year-after-bad-debt` and `accrue-full-orphan-borrow` then accrue interest on those leftover assets) |
 | Fee shares | `lifecycle_adaptive_irm`: `set-fee`, `accrue-fee-shares`, `repay-assets`, `fee-recipient-withdraws-shares` |
 | `INSUFFICIENT_LIQUIDITY` | `lifecycle_adaptive_irm`: `borrow-insufficient-liquidity`, `withdraw-insufficient-liquidity` |
 | `HEALTHY_POSITION` | `health_boundary_no_irm`: `liquidate-at-boundary-healthy`, `liquidate-after-warp-healthy`; `two_markets_same_tokens`: `liquidate-86-healthy` |

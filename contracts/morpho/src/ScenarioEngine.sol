@@ -58,7 +58,6 @@ abstract contract ScenarioEngine {
 
     IMorpho internal morpho;
     AdaptiveCurveIrm internal irm;
-    string internal lastRevert;
 
     string[] private accounts;
     string[] private tokenNames;
@@ -220,7 +219,6 @@ abstract contract ScenarioEngine {
                 returned = string.concat('["', VM.toString(x), '", "', VM.toString(y), '"]');
             }
         }
-        lastRevert = reason;
 
         string memory line = string.concat(
             string.concat('        {"name": "', name, '", "action": "', action, '", "sender": "', sender),
