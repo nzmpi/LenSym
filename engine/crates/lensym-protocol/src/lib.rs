@@ -10,6 +10,8 @@ use ruint::uint;
 /// An account of the simulation (borrower, lender, liquidator).
 pub type AccountId = u32;
 /// Index of a reserve, in the order the protocol was created with. Prices are indexed by it.
+/// For now it is both the protocol's state unit and the asset/price index; a multi-market
+/// protocol (Morpho) widens this.
 pub type ReserveId = usize;
 
 /// The health factor (wad) below which an account can be liquidated: 1.0.
@@ -84,13 +86,6 @@ pub trait Protocol {
         prices: &[U256],
     ) -> Result<U256, Error>;
 
-    fn account_data(
-        &self,
-        now_ms: u64,
-        account: AccountId,
-        prices: &[U256],
-    ) -> Result<AccountData, Error>;
-
     /// The account's balances in `reserve` at `now_ms`, without accruing.
     fn position(&self, now_ms: u64, account: AccountId, reserve: ReserveId) -> Position;
 
@@ -136,24 +131,6 @@ pub struct ReserveState {
     pub treasury_fees: U256,
 }
 
-/// `IPool.getUserAccountData`, plus whether any collateral has zero LTV.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AccountData {
-    /// Base currency.
-    pub total_collateral_base: U256,
-    /// Base currency.
-    pub total_debt_base: U256,
-    /// Base currency.
-    pub available_borrows_base: U256,
-    /// Collateral-weighted average, bps.
-    pub current_liquidation_threshold: U256,
-    /// Collateral-weighted average, bps.
-    pub ltv: U256,
-    /// Wad.
-    pub health_factor: U256,
-    pub has_zero_ltv_collateral: bool,
-}
-
 /// The result of a liquidation, in token units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Liquidation {
@@ -163,7 +140,7 @@ pub struct Liquidation {
     pub collateral_received: U256,
     /// Collateral sent to the treasury.
     pub protocol_fee: U256,
-    /// The borrower has no collateral left; all their remaining debt became reserve deficit.
+    /// The borrower has no collateral left; their remaining debt was written off.
     pub bad_debt: bool,
 }
 

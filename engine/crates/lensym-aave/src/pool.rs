@@ -174,6 +174,16 @@ impl AavePool {
         self.users.get(&account).map(Vec::as_slice)
     }
 
+    /// `PoolLogic.executeGetUserAccountData`.
+    pub fn account_data(
+        &self,
+        now_ms: u64,
+        account: AccountId,
+        prices: &[U256],
+    ) -> Result<AccountData, Error> {
+        self.account_data_at(block_timestamp(now_ms), account, prices)
+    }
+
     /// (liquidity index, debt index) of `reserve` at `now_ms`, saturating on overflow (only
     /// reachable with absurd rates).
     fn indexes(&self, now_ms: u64, reserve: ReserveId) -> (U256, U256) {
@@ -719,16 +729,6 @@ impl Protocol for AavePool {
         prices: &[U256],
     ) -> Result<U256, Error> {
         Ok(self.account_data(now_ms, account, prices)?.health_factor)
-    }
-
-    /// `PoolLogic.executeGetUserAccountData`.
-    fn account_data(
-        &self,
-        now_ms: u64,
-        account: AccountId,
-        prices: &[U256],
-    ) -> Result<AccountData, Error> {
-        self.account_data_at(block_timestamp(now_ms), account, prices)
     }
 
     /// aToken balance as `supplied`, and as `collateral` if enabled; variable debt.

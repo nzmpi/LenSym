@@ -15,6 +15,24 @@ pub mod token_math;
 
 pub use lensym_math::U256;
 pub use lensym_protocol::{
-    AccountData, AccountId, Error, Liquidation, Position, Protocol, ReserveId, ReserveState,
+    AccountId, Error, Liquidation, Position, Protocol, ReserveId, ReserveState,
 };
 pub use pool::{AavePool, Reserve, ReserveConfig, UserReserve};
+
+/// `IPool.getUserAccountData`, plus whether any collateral has zero LTV.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AccountData {
+    /// Base currency.
+    pub total_collateral_base: U256,
+    /// Base currency.
+    pub total_debt_base: U256,
+    /// Base currency.
+    pub available_borrows_base: U256,
+    /// Collateral-weighted average, bps.
+    pub current_liquidation_threshold: U256,
+    /// Collateral-weighted average, bps.
+    pub ltv: U256,
+    /// Wad.
+    pub health_factor: U256,
+    pub has_zero_ltv_collateral: bool,
+}
