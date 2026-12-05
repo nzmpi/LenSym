@@ -1628,6 +1628,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lensym-morpho"
+version = "0.1.0"
+dependencies = [
+ "ruint",
+ "serde_json",
+]
+
+[[package]]
 name = "lensym-proto"
 version = "0.1.0"
 dependencies = [
