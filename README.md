@@ -33,12 +33,12 @@ To develop or run parts from source:
 ```sh
 git clone https://github.com/nzmpi/LenSym
 cd LenSym
-docker compose up            # or: docker compose up -d --wait
+docker compose up            # or: docker compose up --wait
 ```
 
 This starts PostgreSQL 18 and ClickHouse 26.8, and builds (minutes the first time) and starts the gRPC engine on 127.0.0.1:50051, the API on 127.0.0.1:3000 (see API below), and the web UI. When the `web` container is up, open http://127.0.0.1:8080, pick a bundled scenario (`price-crash`, `delayed-oracle` or `bridge-outage`), set a seed and a number of paths, and click **Start run**. The run page shows the result hash; **View results** opens the charts, with an **Event log** tab per path. **Run again with seed N** repeats the run and gives the same hash. `docker compose up postgres clickhouse` starts only the databases.
 
-To stop: Ctrl+C (or `docker compose down` after `-d`). `docker compose down -v` also deletes all local PostgreSQL and ClickHouse data (runs and saved scenario versions); add `--rmi local` to remove the built images. The engine image reports git SHA `unknown` unless you stamp it: `LENSYM_GIT_SHA=$(git rev-parse HEAD) docker compose build engine`. All ports are bound to 127.0.0.1 only. The database credentials (user, password and database all `lensym`) are dev defaults committed in `infra/docker-compose.yml`; this is a local-only tool, so do not expose these ports or reuse the credentials anywhere else.
+To stop: Ctrl+C (or `docker compose down` after `--wait`). `docker compose down -v` also deletes all local PostgreSQL and ClickHouse data (runs and saved scenario versions); add `--rmi local` to remove the built images. The engine image reports git SHA `unknown` unless you stamp it: `LENSYM_GIT_SHA=$(git rev-parse HEAD) docker compose build engine`. All ports are bound to 127.0.0.1 only. The database credentials (user, password and database all `lensym`) are dev defaults committed in `infra/docker-compose.yml`; this is a local-only tool, so do not expose these ports or reuse the credentials anywhere else.
 
 The ClickHouse tables are created from `infra/clickhouse/initdb/*.sql`, which the image runs only when its data volume is empty. To apply a schema change to an existing setup, run `docker compose down -v` (this deletes all local PostgreSQL and ClickHouse data). Starting ClickHouse once with `CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS=1` reruns every file: it creates new tables and applies new idempotent files (e.g. `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`), but it does not change tables that already exist through their `CREATE TABLE IF NOT EXISTS`.
 
