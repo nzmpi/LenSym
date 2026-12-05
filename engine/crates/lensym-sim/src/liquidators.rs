@@ -20,10 +20,11 @@
 //! - Wallets sit outside the pool. `bridged_capital` is sent as one bridge message at
 //!   t = 0 and credited on arrival, or lost if dropped.
 
-use lensym_aave::liquidation::HEALTH_FACTOR_LIQUIDATION_THRESHOLD;
-use lensym_aave::{AavePool, AccountId, Liquidation, Protocol, U256};
 use lensym_market::price::parse_u256;
 use lensym_proto::v1 as proto;
+use lensym_protocol::{
+    AccountId, HEALTH_FACTOR_LIQUIDATION_THRESHOLD, Liquidation, Protocol, U256,
+};
 
 use crate::metrics::{LiquidationRecord, usd};
 use crate::{LiquidationAttempt, ScenarioError, World, asset_id, invalid};
@@ -74,8 +75,8 @@ impl Liquidator {
 }
 
 /// A dry-run liquidation and its outcome.
-struct Plan {
-    pool: AavePool,
+struct Plan<P> {
+    pool: P,
     collateral: usize,
     debt: usize,
     result: Liquidation,
@@ -84,7 +85,7 @@ struct Plan {
     profit: U256,
 }
 
-impl World {
+impl<P: Protocol + Clone> World<P> {
     /// Opens an attempt for every (liquidator, borrower) with HF < 1 and none pending.
     pub(crate) fn scan(&mut self, now: u64) {
         if self.liquidators.is_empty() {
@@ -120,12 +121,12 @@ impl World {
         let Some(plan) = self.best_plan(now, a) else {
             return false;
         };
-        let reserves = plan.pool.reserves();
         let (c, d) = (plan.collateral, plan.debt);
+        let (uc, ud) = (self.assets[c].unit, self.assets[d].unit);
         let bought = if c == d {
             plan.result.collateral_received
         } else {
-            plan.proceeds.saturating_mul(reserves[d].unit) / self.assets[d].true_price
+            plan.proceeds.saturating_mul(ud) / self.assets[d].true_price
         };
         let l = &mut self.liquidators[a.liquidator as usize];
         // The dry run repaid at most the wallet balance.
@@ -144,64 +145,52 @@ impl World {
             collateral_seized: r.collateral_received,
             protocol_fee: r.protocol_fee,
             bad_debt: r.bad_debt,
-            debt_repaid_usd: usd(r.debt_repaid, td, reserves[d].unit),
-            collateral_seized_usd: usd(r.collateral_received, tc, reserves[c].unit),
+            debt_repaid_usd: usd(r.debt_repaid, td, ud),
+            collateral_seized_usd: usd(r.collateral_received, tc, uc),
         });
         self.pool = plan.pool;
         true
     }
 
-    fn best_plan(&self, now: u64, a: &LiquidationAttempt) -> Option<Plan> {
+    fn best_plan(&self, now: u64, a: &LiquidationAttempt) -> Option<Plan<P>> {
         let l = &self.liquidators[a.liquidator as usize];
         let id = (self.accounts.len() + a.liquidator as usize) as AccountId;
         let prices = self.pool_prices();
-        let user = self.pool.user(a.borrower)?;
-        let reserves = self.pool.reserves();
-        let mut best: Option<Plan> = None;
-        for c in (0..user.len()).filter(|&c| user[c].collateral) {
-            for d in (0..user.len()).filter(|&d| !user[d].scaled_debt.is_zero()) {
-                if l.wallet[d].is_zero() {
-                    continue;
-                }
-                // shortcut: clones the whole pool per pair and attempt; fine at M3 sizes,
-                // revisit for Monte Carlo runs with many accounts (M4).
-                let mut pool = self.pool.clone();
-                let Ok(result) = pool.liquidate(now, id, a.borrower, c, d, l.wallet[d], &prices)
-                else {
-                    continue;
-                };
-                let seized = usd(
-                    result.collateral_received,
-                    self.assets[c].true_price,
-                    reserves[c].unit,
-                );
-                let proceeds = if c == d {
-                    seized
-                } else {
-                    self.assets[c].depth.proceeds(seized)
-                };
-                let repaid = usd(
-                    result.debt_repaid,
-                    self.assets[d].true_price,
-                    reserves[d].unit,
-                );
-                let Some(profit) = proceeds
-                    .checked_sub(repaid)
-                    .and_then(|x| x.checked_sub(l.gas_cost_usd))
-                    .filter(|p| !p.is_zero())
-                else {
-                    continue;
-                };
-                if best.as_ref().is_none_or(|b| profit > b.profit) {
-                    best = Some(Plan {
-                        pool,
-                        collateral: c,
-                        debt: d,
-                        result,
-                        proceeds,
-                        profit,
-                    });
-                }
+        let mut best: Option<Plan<P>> = None;
+        for (c, d) in self.pool.liquidation_pairs(a.borrower) {
+            if l.wallet[d].is_zero() {
+                continue;
+            }
+            // shortcut: clones the whole pool per pair and attempt; fine at M3 sizes,
+            // revisit for Monte Carlo runs with many accounts (M4).
+            let mut pool = self.pool.clone();
+            let Ok(result) = pool.liquidate(now, id, a.borrower, c, d, l.wallet[d], &prices) else {
+                continue;
+            };
+            let (ac, ad) = (&self.assets[c], &self.assets[d]);
+            let seized = usd(result.collateral_received, ac.true_price, ac.unit);
+            let proceeds = if c == d {
+                seized
+            } else {
+                ac.depth.proceeds(seized)
+            };
+            let repaid = usd(result.debt_repaid, ad.true_price, ad.unit);
+            let Some(profit) = proceeds
+                .checked_sub(repaid)
+                .and_then(|x| x.checked_sub(l.gas_cost_usd))
+                .filter(|p| !p.is_zero())
+            else {
+                continue;
+            };
+            if best.as_ref().is_none_or(|b| profit > b.profit) {
+                best = Some(Plan {
+                    pool,
+                    collateral: c,
+                    debt: d,
+                    result,
+                    proceeds,
+                    profit,
+                });
             }
         }
         best

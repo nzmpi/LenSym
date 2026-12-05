@@ -1,5 +1,6 @@
-//! One simulated path of a [`Scenario`]: the [`World`] model that ties the Aave pool to the
-//! market (true prices, oracle, bridge) and to scripted withdrawals.
+//! One simulated path of a [`Scenario`]: the [`World`] model that ties the lending protocol
+//! (Aave, read and driven through [`Protocol`]) to the market (true prices, oracle, bridge)
+//! and to scripted withdrawals.
 //!
 //! - Prices: each asset's [`PricePath`] steps on its own events. The pool reads only the
 //!   on-chain oracle price, converted from wad to Aave's 8-decimal base currency.
@@ -19,13 +20,14 @@ use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 
 use lensym_aave::rates::InterestRateData;
-use lensym_aave::{AavePool, AccountId, Error as PoolError, Protocol, ReserveConfig, U256};
+use lensym_aave::{AavePool, ReserveConfig};
 use lensym_engine::{Ctx, EventLog, Model, Rng, run_path};
 use lensym_market::bridge::Bridge;
 use lensym_market::liquidity::Depth;
 use lensym_market::oracle::{OnChainPrice, OracleFeed, Published};
 use lensym_market::price::{ParamError, PricePath, parse_u256};
 use lensym_proto::v1::Scenario;
+use lensym_protocol::{AccountId, Error as PoolError, Protocol, U256};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
 use sha2::{Digest, Sha256};
@@ -91,6 +93,8 @@ struct Asset {
     depth: Depth,
     /// Wad USD.
     true_price: U256,
+    /// `10^decimals`.
+    unit: U256,
 }
 
 /// A scripted withdrawal, resolved to ids.
@@ -104,9 +108,9 @@ pub struct Withdrawal {
     pub outcome: Option<Result<U256, PoolError>>,
 }
 
-/// The state of one path.
-pub struct World {
-    pool: AavePool,
+/// The state of one path, with protocol `P`.
+pub struct World<P = AavePool> {
+    pool: P,
     assets: Vec<Asset>,
     bridge: Option<Bridge>,
     /// Position accounts, in scenario order; the index is the [`AccountId`].
@@ -165,6 +169,8 @@ impl World {
                 chain,
                 via_bridge: oracle.via_bridge,
                 depth: Depth::new(a.liquidity.as_ref())?,
+                // Set from the pool, which validates the decimals.
+                unit: U256::ZERO,
             });
             // Both intervals are > 0: PricePath::new and OracleFeed::new check it.
             if scenario.horizon_ms / process.tick_interval_ms > MAX_STEPS {
@@ -179,6 +185,9 @@ impl World {
         }
         let n_assets = assets.len();
         let pool = AavePool::new(configs).map_err(|e| invalid("assets.reserve", e))?;
+        for (a, r) in assets.iter_mut().zip(pool.reserves()) {
+            a.unit = r.unit;
+        }
         let bridge = Bridge::from_scenario(scenario)?;
 
         let mut accounts: Vec<String> = Vec::new();
@@ -261,7 +270,9 @@ impl World {
         }
         Ok((world, initial))
     }
+}
 
+impl<P: Protocol + Clone> World<P> {
     /// All supplies, then all borrows, in scenario order, at t = 0. Any failure rejects
     /// the scenario.
     fn open_positions(&mut self, scenario: &Scenario) -> Result<(), ScenarioError> {
@@ -292,16 +303,10 @@ impl World {
         if w.amount != U256::MAX {
             return w.amount;
         }
-        let r = &self.pool.reserves()[w.reserve];
-        let scaled = self
-            .pool
-            .user(w.account)
-            .map_or(U256::ZERO, |u| u[w.reserve].scaled_a_token);
-        let income = r.data.normalized_income(now_ms / 1000).unwrap_or(U256::MAX);
-        lensym_aave::token_math::a_token_balance(scaled, income).unwrap_or(U256::MAX)
+        self.pool.position(now_ms, w.account, w.reserve).supplied
     }
 
-    pub fn pool(&self) -> &AavePool {
+    pub fn pool(&self) -> &P {
         &self.pool
     }
 
@@ -385,7 +390,7 @@ fn reserve_config(a: &lensym_proto::v1::Asset) -> Result<ReserveConfig, Scenario
     })
 }
 
-impl Model for World {
+impl<P: Protocol + Clone> Model for World<P> {
     type Event = Event;
 
     fn apply(&mut self, now: u64, e: &Event) {
@@ -438,11 +443,11 @@ impl Model for World {
                 let outcome = self
                     .pool
                     .withdraw(now, w.account, w.reserve, w.amount, &prices);
-                let unit = self.pool.reserves()[w.reserve].unit;
                 if outcome.is_ok() {
                     self.scan(now);
                 } else {
-                    let lost = usd(asked, self.assets[w.reserve].true_price, unit);
+                    let a = &self.assets[w.reserve];
+                    let lost = usd(asked, a.true_price, a.unit);
                     self.tracker.unserved_usd = self.tracker.unserved_usd.saturating_add(lost);
                 }
                 self.withdrawals[i].outcome = Some(outcome);
@@ -518,31 +523,8 @@ impl Model for World {
     fn state_hash(&self) -> [u8; 32] {
         let mut h = Sha256::new();
         let mut put = |x: U256| h.update(x.to_be_bytes::<32>());
-        for r in self.pool.reserves() {
-            let d = &r.data;
-            for x in [
-                d.liquidity_index,
-                d.variable_borrow_index,
-                d.current_liquidity_rate,
-                d.current_variable_borrow_rate,
-                U256::from(d.last_update_timestamp),
-                d.accrued_to_treasury,
-                d.virtual_underlying_balance,
-                d.deficit,
-                d.scaled_a_token_supply,
-                d.scaled_variable_debt,
-                r.treasury_scaled,
-            ] {
-                put(x);
-            }
-        }
-        for account in 0..self.accounts.len() {
-            for u in self.pool.user(account as AccountId).unwrap_or_default() {
-                put(u.scaled_a_token);
-                put(u.scaled_debt);
-                put(U256::from(u.collateral as u8));
-            }
-        }
+        self.pool
+            .hash_state(self.accounts.len() as AccountId, &mut put);
         for a in &self.assets {
             let c = a.chain.current();
             for x in [
