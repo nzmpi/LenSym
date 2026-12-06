@@ -369,7 +369,9 @@ fn replay(scenario: &Value) -> usize {
         let ctx = format!("{}/{}", s(&scenario["name"]), s(&step["name"]));
         let before = r.model.clone();
         let outcome = r.run(step).and_then(|(returns, transfers)| {
-            r.transfer(&transfers)?;
+            // Only a failed transfer rolls the model back; a model error must leave it unchanged.
+            r.transfer(&transfers)
+                .inspect_err(|_| r.model = before.clone())?;
             Ok(returns)
         });
         let expected_revert = s(&step["revert"]);
@@ -394,7 +396,7 @@ fn replay(scenario: &Value) -> usize {
                     "{ctx}: reverted {got:?}, expected {expected_revert:?}"
                 );
                 assert_eq!(step["returns"], Value::Array(vec![]), "{ctx}: returns");
-                r.model = before;
+                assert_eq!(r.model, before, "{ctx}: a revert changed the model");
             }
         }
         r.check_state(&ctx, &step["state"]);

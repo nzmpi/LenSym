@@ -72,6 +72,18 @@ fn failed_call_changes_nothing() {
         Protocol::supply(&mut m, 0, BOB, 1, n(1)),
         Err(Error::UnknownReserve)
     );
+    assert_eq!(
+        Protocol::borrow(&mut m, 0, BOB, 1, e(1), &prices),
+        Err(Error::UnknownReserve)
+    );
+    assert_eq!(
+        Protocol::withdraw_collateral(&mut m, 0, BOB, 1, e(1), &prices),
+        Err(Error::UnknownReserve)
+    );
+    assert_eq!(
+        Protocol::liquidate(&mut m, 0, 2, BOB, 1, 1, e(1), &prices),
+        Err(Error::UnknownReserve)
+    );
     assert_eq!(m, before);
 }
 

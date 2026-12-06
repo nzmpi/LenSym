@@ -556,6 +556,12 @@ impl Morpho {
         self.markets[id].position(account)
     }
 
+    /// Market `id`'s oracle price from asset prices; `UnknownReserve` for an unknown id.
+    fn price(&self, id: MarketId, prices: &[U256]) -> Result<U256, Error> {
+        let m = self.markets.get(id).ok_or(Error::UnknownReserve)?;
+        oracle_price(&m.params, prices)
+    }
+
     /// Runs `f` on a copy of market `id` and keeps it only if `f` succeeds.
     fn atomic<T>(
         &mut self,
@@ -738,7 +744,7 @@ impl Protocol for Morpho {
         amount: U256,
         prices: &[U256],
     ) -> Result<(), Error> {
-        let price = oracle_price(&self.params(market), prices)?;
+        let price = self.price(market, prices)?;
         self.borrow(
             block_timestamp(now_ms),
             market,
@@ -796,7 +802,7 @@ impl Protocol for Morpho {
         amount: U256,
         prices: &[U256],
     ) -> Result<U256, Error> {
-        let price = oracle_price(&self.params(market), prices)?;
+        let price = self.price(market, prices)?;
         let amount = if amount == U256::MAX {
             u(self.position(market, account).collateral)
         } else {
@@ -835,7 +841,7 @@ impl Protocol for Morpho {
         if collateral != debt {
             return Err(Error::InconsistentInput);
         }
-        let price = oracle_price(&self.params(debt), prices)?;
+        let price = self.price(debt, prices)?;
         let now = block_timestamp(now_ms);
         let l = self.atomic(debt, |m, fr| {
             m.accrue(now, fr)?;
