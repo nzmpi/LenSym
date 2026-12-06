@@ -27,6 +27,9 @@ message Scenario {
   // Interval between per-path metric snapshots, in ms; > 0. Snapshots are taken at 0,
   // interval, 2 * interval, ... before the horizon, plus one at the horizon: at most 10,000.
   uint64 snapshot_interval_ms = 10;
+  // Morpho Blue isolated markets. A scenario is either Aave (no markets; every asset has a
+  // `reserve`) or Morpho (at least one market; no asset has a `reserve`).
+  repeated MorphoMarket morpho_markets = 11;
   // Was a single close factor; Aave v3.7.0's close factor is protocol constants, which the engine uses.
   reserved 8;
   reserved "close_factor_bps";
@@ -42,6 +45,30 @@ message Asset {
   PriceProcess price_process = 5;
   Liquidity liquidity = 6;
   Oracle oracle = 7;
+}
+
+// One Morpho Blue market (MarketParams plus its fee). Prices come from the assets' oracles.
+message MorphoMarket {
+  // Unique within the scenario; positions refer to markets by name.
+  string name = 1;
+  // `Asset.symbol` of the loan token.
+  string loan_asset = 2;
+  // `Asset.symbol` of the collateral token; differs from `loan_asset`.
+  string collateral_asset = 3;
+  // Liquidation LTV, wad, < 1e18.
+  string lltv = 4;
+  // Share of interest to the fee recipient, wad, <= 0.25e18 (Morpho's MAX_FEE).
+  string fee = 5;
+  MorphoIrm irm = 6;
+}
+
+// The market's interest rate model. AdaptiveCurveIrm uses Morpho's fixed constants.
+enum MorphoIrm {
+  // Invalid: a market must choose.
+  MORPHO_IRM_UNSPECIFIED = 0;
+  MORPHO_IRM_ADAPTIVE_CURVE = 1;
+  // No IRM (Morpho's address(0)): no interest accrues.
+  MORPHO_IRM_NONE = 2;
 }
 
 // Aave v3 reserve configuration.
@@ -136,10 +163,24 @@ message TimeWindow {
 }
 
 // An initial account. Pure lenders have supplies and no borrows.
+// Aave scenarios use `supplies` and `borrows`; Morpho scenarios use the `morpho_*` fields.
 message Position {
   string account = 1;
   repeated TokenAmount supplies = 2;
   repeated TokenAmount borrows = 3;
+  // Lending: the market's loan token supplied (Morpho `supply`).
+  repeated MarketAmount morpho_supplies = 4;
+  // The market's collateral token (Morpho `supplyCollateral`).
+  repeated MarketAmount morpho_collateral = 5;
+  // The market's loan token borrowed against that market's collateral.
+  repeated MarketAmount morpho_borrows = 6;
+}
+
+message MarketAmount {
+  // A `MorphoMarket.name`; the token is implied by the field holding this amount.
+  string market = 1;
+  // Token units, > 0.
+  string amount = 2;
 }
 
 message TokenAmount {

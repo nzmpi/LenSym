@@ -8,8 +8,8 @@ use lensym_proto::v1::engine_service_client::EngineServiceClient;
 use lensym_proto::v1::engine_service_server::EngineServiceServer;
 use lensym_proto::v1::stream_progress_response::Update;
 use lensym_proto::v1::{
-    CancelRunRequest, RunProgress, Scenario, StartRunRequest, StreamProgressRequest,
-    StreamProgressResponse,
+    CancelRunRequest, MorphoIrm, MorphoMarket, RunProgress, Scenario, StartRunRequest,
+    StreamProgressRequest, StreamProgressResponse,
 };
 use lensym_runner::{MAX_PATHS, PathBatch, ResultSink};
 use lensym_server::{ENGINE_VERSION, Engine, GIT_SHA, SinkFactory, open_sink};
@@ -158,6 +158,23 @@ async fn bad_requests_are_rejected() {
         let err = c.start_run(r).await.unwrap_err();
         assert_eq!(err.code(), Code::InvalidArgument, "{err:?}");
     }
+    // A valid Morpho scenario is refused until the engine can run one.
+    let mut morpho = req("x", 1);
+    let s = morpho.scenario.as_mut().unwrap();
+    s.assets.iter_mut().for_each(|a| a.reserve = None);
+    s.positions.clear();
+    s.withdrawals.clear();
+    s.morpho_markets = vec![MorphoMarket {
+        name: "m".into(),
+        loan_asset: s.assets[1].symbol.clone(),
+        collateral_asset: s.assets[0].symbol.clone(),
+        lltv: "860000000000000000".into(),
+        fee: "0".into(),
+        irm: MorphoIrm::AdaptiveCurve as i32,
+    }];
+    let err = c.start_run(morpho).await.unwrap_err();
+    assert_eq!(err.code(), Code::InvalidArgument);
+    assert!(err.message().contains("not runnable yet"), "{err:?}");
     assert_eq!(
         stream(&mut c, "x").await.unwrap_err().code(),
         Code::NotFound

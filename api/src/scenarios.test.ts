@@ -9,6 +9,15 @@ test("a bundled scenario is already canonical", () => {
   expect(canonicalScenario(bundled, "price-crash")).toEqual(bundled);
 });
 
+// Morpho rules (one protocol, LLTV, fee, market refs) are the engine's; the API checks the shape.
+const morpho = JSON.parse(
+  readFileSync(new URL("../../engine/crates/lensym-proto/tests/fixtures/morpho_scenario.json", import.meta.url), "utf8"),
+);
+
+test("a Morpho scenario is accepted as canonical", () => {
+  expect(canonicalScenario(morpho, "eth-crash-morpho")).toEqual(morpho);
+});
+
 test("numbers for uint64 fields are canonicalised to strings", () => {
   expect(canonicalScenario({ name: "x", horizonMs: 5 }).horizonMs).toBe("5");
 });
@@ -17,6 +26,7 @@ test.each([
   ["unknown field", { ...bundled, bogus: 1 }, "price-crash"],
   ["wrong type", { ...bundled, horizonMs: "abc" }, "price-crash"],
   ["not an object", [1], "price-crash"],
+  ["unknown IRM", { ...morpho, morphoMarkets: [{ ...morpho.morphoMarkets[0], irm: "MORPHO_IRM_LINEAR" }] }, "eth-crash-morpho"],
   ["bad name", { name: "Bad_Name" }, undefined],
   ["no name", {}, undefined],
   ["name differs from path", bundled, "other"],
