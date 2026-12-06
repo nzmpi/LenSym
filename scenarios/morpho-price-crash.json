@@ -1,0 +1,218 @@
+{
+  "name": "morpho-price-crash",
+  "description": "WETH falls 40% from 6 h to 7 h 50 min (12 steps of ~4.2%, every 10 min) on one WETH/USDX Morpho Blue market (AdaptiveCurveIrm); the oracle follows within one 12 s latency. Same stress, prices, positions and liquidators as price-crash. Market config is partly illustrative; see scenarios/README.md.",
+  "horizonMs": "86400000",
+  "assets": [
+    {
+      "symbol": "WETH",
+      "decimals": 18,
+      "initialPrice": "3000000000000000000000",
+      "priceProcess": {
+        "tickIntervalMs": "12000",
+        "gbm": {
+          "drift": "0",
+          "volatility": "600000000000000000"
+        },
+        "shocks": [
+          {
+            "atMs": "21600000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "22200000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "22800000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "23400000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "24000000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "24600000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "25200000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "25800000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "26400000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "27000000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "27600000",
+            "multiplier": "958324528627147962"
+          },
+          {
+            "atMs": "28200000",
+            "multiplier": "958324528627147962"
+          }
+        ]
+      },
+      "liquidity": {
+        "depthUsd": "5000000000000000000000000"
+      },
+      "oracle": {
+        "heartbeatMs": "3600000",
+        "deviationThresholdBps": 50,
+        "latencyMs": "12000"
+      }
+    },
+    {
+      "symbol": "USDX",
+      "decimals": 6,
+      "initialPrice": "1000000000000000000",
+      "priceProcess": {
+        "tickIntervalMs": "12000",
+        "gbm": {
+          "drift": "0",
+          "volatility": "10000000000000000"
+        }
+      },
+      "liquidity": {
+        "depthUsd": "50000000000000000000000000"
+      },
+      "oracle": {
+        "heartbeatMs": "3600000",
+        "deviationThresholdBps": 10,
+        "latencyMs": "12000"
+      }
+    }
+  ],
+  "morphoMarkets": [
+    {
+      "name": "weth-usdx-86",
+      "loanAsset": "USDX",
+      "collateralAsset": "WETH",
+      "lltv": "860000000000000000",
+      "fee": "0",
+      "irm": "MORPHO_IRM_ADAPTIVE_CURVE"
+    }
+  ],
+  "positions": [
+    {
+      "account": "lender",
+      "morphoSupplies": [
+        {
+          "market": "weth-usdx-86",
+          "amount": "5000000000000"
+        }
+      ]
+    },
+    {
+      "account": "borrower-hf-1.05",
+      "morphoCollateral": [
+        {
+          "market": "weth-usdx-86",
+          "amount": "100000000000000000000"
+        }
+      ],
+      "morphoBorrows": [
+        {
+          "market": "weth-usdx-86",
+          "amount": "245000000000"
+        }
+      ]
+    },
+    {
+      "account": "borrower-hf-1.10",
+      "morphoCollateral": [
+        {
+          "market": "weth-usdx-86",
+          "amount": "100000000000000000000"
+        }
+      ],
+      "morphoBorrows": [
+        {
+          "market": "weth-usdx-86",
+          "amount": "234000000000"
+        }
+      ]
+    },
+    {
+      "account": "borrower-hf-1.20",
+      "morphoCollateral": [
+        {
+          "market": "weth-usdx-86",
+          "amount": "100000000000000000000"
+        }
+      ],
+      "morphoBorrows": [
+        {
+          "market": "weth-usdx-86",
+          "amount": "215000000000"
+        }
+      ]
+    },
+    {
+      "account": "borrower-hf-1.40",
+      "morphoCollateral": [
+        {
+          "market": "weth-usdx-86",
+          "amount": "100000000000000000000"
+        }
+      ],
+      "morphoBorrows": [
+        {
+          "market": "weth-usdx-86",
+          "amount": "184000000000"
+        }
+      ]
+    },
+    {
+      "account": "borrower-hf-2.00",
+      "morphoCollateral": [
+        {
+          "market": "weth-usdx-86",
+          "amount": "100000000000000000000"
+        }
+      ],
+      "morphoBorrows": [
+        {
+          "market": "weth-usdx-86",
+          "amount": "129000000000"
+        }
+      ]
+    }
+  ],
+  "liquidators": [
+    {
+      "name": "fast-bot",
+      "reactionDelayMs": "12000",
+      "capital": [
+        {
+          "asset": "USDX",
+          "amount": "10000000000"
+        }
+      ],
+      "gasCostUsd": "5000000000000000000"
+    },
+    {
+      "name": "slow-bot",
+      "reactionDelayMs": "60000",
+      "capital": [
+        {
+          "asset": "USDX",
+          "amount": "2000000000000"
+        }
+      ],
+      "gasCostUsd": "5000000000000000000"
+    }
+  ],
+  "snapshotIntervalMs": "300000"
+}

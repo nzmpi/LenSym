@@ -92,7 +92,7 @@ export function Scenarios({ name, heading }: { name?: string; heading: Ref<HTMLH
             </svg>
             <h2 id="empty-h">No scenarios yet</h2>
             <p className="muted">
-              The API seeds the three bundled scenarios (price-crash, delayed-oracle, bridge-outage) when it starts. If this list is
+              The API seeds the four bundled scenarios (price-crash, delayed-oracle, bridge-outage, morpho-price-crash) when it starts. If this list is
               empty, the seed step failed: check the API logs with <span className="mono">docker compose logs api</span>.
             </p>
             <button className="btn" type="button" onClick={() => (setList(undefined), setReload(reload + 1))}>

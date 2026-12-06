@@ -55,3 +55,11 @@ fn bridge_outage() {
         "144f23b4183e8f762830085cc9931363fc532878e279e1f839befb5369f6f160",
     );
 }
+
+#[test]
+fn morpho_price_crash() {
+    check(
+        "morpho-price-crash",
+        "4228da9911d8c29e34ebd73e91030e4e05eee8af5da7f15d9944ac90cb758084",
+    );
+}
