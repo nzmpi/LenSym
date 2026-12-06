@@ -13,7 +13,7 @@ fn amount(market: &str, amount: &str) -> MarketAmount {
     }
 }
 
-/// Two WETH/USDC markets that differ only in LLTV.
+/// Two WETH/USDC markets that differ in LLTV, fee and IRM.
 fn morpho() -> Scenario {
     serde_json::from_str(MORPHO).unwrap()
 }
@@ -137,6 +137,9 @@ fn invalid_morpho_scenarios_are_rejected() {
     );
     // The shared asset checks still run.
     check(&|s| s.assets[0].oracle = None, "oracle");
+    check(&|s| s.assets[0].decimals = 256, "decimals");
+    // 10^78 > U256::MAX (about 1.16e77).
+    check(&|s| s.assets[0].decimals = 78, "decimals");
 }
 
 #[test]

@@ -398,6 +398,13 @@ const MORPHO_MAX_FEE: U256 = U256::from_limbs([250_000_000_000_000_000, 0, 0, 0]
 
 /// Checks the Morpho parts of a scenario whose assets passed the shared checks.
 fn check_morpho(scenario: &Scenario) -> Result<(), ScenarioError> {
+    // Aave's rule (reserve_config, AavePool), which the Morpho path skips.
+    for a in &scenario.assets {
+        let d = u8::try_from(a.decimals).map_err(|_| invalid("decimals", "must be <= 255"))?;
+        if U256::from(10).checked_pow(U256::from(d)).is_none() {
+            return Err(invalid("decimals", "10^decimals overflows U256"));
+        }
+    }
     let markets = &scenario.morpho_markets;
     for (i, m) in markets.iter().enumerate() {
         if m.name.is_empty() {
