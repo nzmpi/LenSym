@@ -1,15 +1,21 @@
 //! One simulated path of a [`Scenario`]: the [`World`] model that ties the lending protocol
-//! (Aave, read and driven through [`Protocol`]) to the market (true prices, oracle, bridge)
-//! and to scripted withdrawals.
+//! (Aave or Morpho Blue, read and driven through [`Protocol`]) to the market (true prices,
+//! oracle, bridge) and to scripted withdrawals. [`AnyWorld`] picks the protocol: Morpho when
+//! `morpho_markets` is non-empty, else Aave.
 //!
 //! - Prices: each asset's [`PricePath`] steps on its own events. The pool reads only the
-//!   on-chain oracle price, converted from wad to Aave's 8-decimal base currency.
+//!   on-chain oracle price, converted from wad to the 8-decimal USD base currency; Morpho
+//!   turns those into each market's oracle price (`lensym_morpho::oracle_price`).
 //! - Oracle: each publish is delivered on chain after its latency, over the bridge when
 //!   `via_bridge` (so it may be delayed, held by a halt, or lost). One heartbeat event is
 //!   scheduled per publish; a stale one does nothing.
 //! - Positions are opened at t = 0, before any event, at the initial prices; after that
 //!   their accounts are passive.
 //! - Withdrawals are all or nothing, as in Aave; each one's outcome is kept in the state.
+//!   Morpho scenarios have none yet.
+//! - Morpho: the markets are created at t = 0 in scenario order (market id = index in
+//!   `morpho_markets`), fees accrue to an account after the liquidators, and positions name
+//!   their market.
 //! - Liquidators: see [`liquidators`].
 //! - Metrics: see [`metrics`].
 //!
@@ -26,6 +32,8 @@ use lensym_market::bridge::Bridge;
 use lensym_market::liquidity::Depth;
 use lensym_market::oracle::{OnChainPrice, OracleFeed, Published};
 use lensym_market::price::{ParamError, PricePath, parse_u256};
+use lensym_morpho::math_lib::WAD;
+use lensym_morpho::{Irm, MAX_FEE, MarketParams, Morpho};
 use lensym_proto::v1::{MarketAmount, MorphoIrm, Scenario};
 use lensym_protocol::{AccountId, Error as PoolError, Protocol, U256};
 use rand_chacha::ChaCha8Rng;
@@ -36,7 +44,7 @@ pub mod liquidators;
 pub mod metrics;
 
 use liquidators::Liquidator;
-use metrics::{MAX_SNAPSHOTS, Tracker, usd};
+use metrics::{MAX_SNAPSHOTS, PathMetrics, Tracker, usd};
 
 /// Wad USD to Aave's 8-decimal base currency.
 const WAD_PER_BASE: u64 = 10_000_000_000;
@@ -120,6 +128,8 @@ pub struct World<P = AavePool> {
     liquidators: Vec<Liquidator>,
     /// Scheduled `(liquidator, borrower)` attempts: at most one per pair.
     pending: BTreeSet<(u32, u32)>,
+    /// Number of markets: Aave reserves (one per asset) or Morpho markets.
+    markets: usize,
     /// Oracle updates published by the event being processed, for `react` to deliver.
     published: Vec<(usize, Published)>,
     /// Liquidation attempts the event being processed opened, for `react` to schedule.
@@ -128,82 +138,149 @@ pub struct World<P = AavePool> {
     tracker: Tracker,
 }
 
-impl World {
-    /// Validates `scenario` (untrusted JSON), opens its positions at t = 0, and returns the
-    /// world with the path's initial events.
-    pub fn new(scenario: &Scenario) -> Result<(Self, Vec<(u64, Event)>), ScenarioError> {
-        let interval = scenario.snapshot_interval_ms;
-        if interval == 0 {
-            return Err(invalid("snapshot_interval_ms", "must be > 0"));
+/// Checks the scenario's horizon and assets: their reserve configs (empty for Morpho) and
+/// assets with `unit` still 0.
+fn check_assets(scenario: &Scenario) -> Result<(Vec<ReserveConfig>, Vec<Asset>), ScenarioError> {
+    let interval = scenario.snapshot_interval_ms;
+    if interval == 0 {
+        return Err(invalid("snapshot_interval_ms", "must be > 0"));
+    }
+    // Before the horizon, plus the one at the horizon.
+    if scenario.horizon_ms.div_ceil(interval) >= MAX_SNAPSHOTS {
+        return Err(invalid(
+            "snapshot_interval_ms",
+            "more than 10,000 snapshots",
+        ));
+    }
+    let morpho = !scenario.morpho_markets.is_empty();
+    let mut configs = Vec::new();
+    let mut assets = Vec::new();
+    for (i, a) in scenario.assets.iter().enumerate() {
+        if scenario.assets[..i].iter().any(|b| b.symbol == a.symbol) {
+            return Err(invalid("assets.symbol", "duplicate"));
         }
-        // Before the horizon, plus the one at the horizon.
-        if scenario.horizon_ms.div_ceil(interval) >= MAX_SNAPSHOTS {
+        if parse_u256(&a.initial_price, "initial_price")? < U256::from(WAD_PER_BASE) {
             return Err(invalid(
-                "snapshot_interval_ms",
-                "more than 10,000 snapshots",
+                "initial_price",
+                "must be >= 1e10 (one 8-decimal base unit)",
             ));
         }
-        let morpho = !scenario.morpho_markets.is_empty();
-        let mut configs = Vec::new();
-        let mut assets = Vec::new();
-        for (i, a) in scenario.assets.iter().enumerate() {
-            if scenario.assets[..i].iter().any(|b| b.symbol == a.symbol) {
-                return Err(invalid("assets.symbol", "duplicate"));
-            }
-            if parse_u256(&a.initial_price, "initial_price")? < U256::from(WAD_PER_BASE) {
-                return Err(invalid(
-                    "initial_price",
-                    "must be >= 1e10 (one 8-decimal base unit)",
-                ));
-            }
-            if !morpho {
-                configs.push(reserve_config(a)?);
-            } else if a.reserve.is_some() {
-                return Err(invalid(
-                    "reserve",
-                    "not allowed with morpho_markets: a scenario has Aave reserves or Morpho markets, not both",
-                ));
-            }
-            let process = a
-                .price_process
-                .as_ref()
-                .ok_or(invalid("price_process", "is required"))?;
-            let oracle = a.oracle.as_ref().ok_or(invalid("oracle", "is required"))?;
-            let (feed, chain) = OracleFeed::new(oracle, &a.initial_price)?;
-            assets.push(Asset {
-                path: PricePath::new(process, &a.initial_price)?,
-                feed,
-                true_price: chain.price(),
-                chain,
-                via_bridge: oracle.via_bridge,
-                depth: Depth::new(a.liquidity.as_ref())?,
-                // Set from the pool, which validates the decimals.
-                unit: U256::ZERO,
-            });
-            // Both intervals are > 0: PricePath::new and OracleFeed::new check it.
-            if scenario.horizon_ms / process.tick_interval_ms > MAX_STEPS {
-                return Err(invalid("tick_interval_ms", "more than 1,000,000 ticks"));
-            }
-            if scenario.horizon_ms / oracle.heartbeat_ms > MAX_STEPS {
-                return Err(invalid(
-                    "oracle.heartbeat_ms",
-                    "more than 1,000,000 heartbeats",
-                ));
-            }
+        if !morpho {
+            configs.push(reserve_config(a)?);
+        } else if a.reserve.is_some() {
+            return Err(invalid(
+                "reserve",
+                "not allowed with morpho_markets: a scenario has Aave reserves or Morpho markets, not both",
+            ));
         }
-        if morpho {
-            check_morpho(scenario)?;
-            // shortcut: the Morpho World is item 7; until then a valid Morpho scenario is refused here.
+        let process = a
+            .price_process
+            .as_ref()
+            .ok_or(invalid("price_process", "is required"))?;
+        let oracle = a.oracle.as_ref().ok_or(invalid("oracle", "is required"))?;
+        let (feed, chain) = OracleFeed::new(oracle, &a.initial_price)?;
+        assets.push(Asset {
+            path: PricePath::new(process, &a.initial_price)?,
+            feed,
+            true_price: chain.price(),
+            chain,
+            via_bridge: oracle.via_bridge,
+            depth: Depth::new(a.liquidity.as_ref())?,
+            // Set from the pool, which validates the decimals.
+            unit: U256::ZERO,
+        });
+        // Both intervals are > 0: PricePath::new and OracleFeed::new check it.
+        if scenario.horizon_ms / process.tick_interval_ms > MAX_STEPS {
+            return Err(invalid("tick_interval_ms", "more than 1,000,000 ticks"));
+        }
+        if scenario.horizon_ms / oracle.heartbeat_ms > MAX_STEPS {
+            return Err(invalid(
+                "oracle.heartbeat_ms",
+                "more than 1,000,000 heartbeats",
+            ));
+        }
+    }
+    Ok((configs, assets))
+}
+
+impl World {
+    /// Validates an Aave `scenario` (untrusted JSON), opens its positions at t = 0, and
+    /// returns the world with the path's initial events. A Morpho scenario is refused: see
+    /// [`AnyWorld::new`].
+    pub fn new(scenario: &Scenario) -> Result<(Self, Vec<(u64, Event)>), ScenarioError> {
+        let (configs, mut assets) = check_assets(scenario)?;
+        if !scenario.morpho_markets.is_empty() {
             return Err(invalid(
                 "morpho_markets",
-                "Morpho scenarios are not runnable yet",
+                "a Morpho scenario: build it with World::new_morpho or AnyWorld::new",
             ));
         }
-        let n_assets = assets.len();
         let pool = AavePool::new(configs).map_err(|e| invalid("assets.reserve", e))?;
         for (a, r) in assets.iter_mut().zip(pool.reserves()) {
             a.unit = r.unit;
         }
+        let markets = assets.len();
+        Self::assemble(scenario, pool, assets, markets)
+    }
+}
+
+impl World<Morpho> {
+    /// [`World::new`] for a Morpho `scenario`: one market per `morpho_markets` entry.
+    pub fn new_morpho(scenario: &Scenario) -> Result<(Self, Vec<(u64, Event)>), ScenarioError> {
+        let (_, mut assets) = check_assets(scenario)?;
+        if scenario.morpho_markets.is_empty() {
+            return Err(invalid("morpho_markets", "is required"));
+        }
+        check_morpho(scenario)?;
+        let decimals: Vec<u8> = scenario.assets.iter().map(|a| a.decimals as u8).collect();
+        for (a, &d) in assets.iter_mut().zip(&decimals) {
+            a.unit = U256::from(10).pow(U256::from(d));
+        }
+        let fee_recipient = (scenario.positions.len() + scenario.liquidators.len()) as AccountId;
+        let mut pool = Morpho::new(fee_recipient);
+        for m in &scenario.morpho_markets {
+            // check_morpho validated every field.
+            let loan_token = asset_id(scenario, &m.loan_asset, "morpho_markets.loan_asset")?;
+            let collateral_token = asset_id(
+                scenario,
+                &m.collateral_asset,
+                "morpho_markets.collateral_asset",
+            )?;
+            let params = MarketParams {
+                loan_token,
+                collateral_token,
+                irm: match m.irm() {
+                    MorphoIrm::AdaptiveCurve => Irm::AdaptiveCurve,
+                    _ => Irm::None,
+                },
+                lltv: parse_u256(&m.lltv, "morpho_markets.lltv")?,
+                loan_decimals: decimals[loan_token],
+                collateral_decimals: decimals[collateral_token],
+            };
+            let id = pool
+                .create_market(0, params)
+                .map_err(|e| invalid("morpho_markets", e))?;
+            let fee = parse_u256(&m.fee, "morpho_markets.fee")?;
+            if !fee.is_zero() {
+                pool.set_fee(0, id, fee)
+                    .map_err(|e| invalid("morpho_markets.fee", e))?;
+            }
+        }
+        let markets = scenario.morpho_markets.len();
+        Self::assemble(scenario, pool, assets, markets)
+    }
+}
+
+impl<P: Protocol + Clone> World<P> {
+    /// The protocol-independent rest of the constructors.
+    fn assemble(
+        scenario: &Scenario,
+        pool: P,
+        assets: Vec<Asset>,
+        markets: usize,
+    ) -> Result<(Self, Vec<(u64, Event)>), ScenarioError> {
+        let interval = scenario.snapshot_interval_ms;
+        let n_assets = assets.len();
         let bridge = Bridge::from_scenario(scenario)?;
 
         let mut accounts: Vec<String> = Vec::new();
@@ -211,9 +288,10 @@ impl World {
             if accounts.contains(&p.account) {
                 return Err(invalid("positions.account", "duplicate"));
             }
-            if !(p.morpho_supplies.is_empty()
-                && p.morpho_collateral.is_empty()
-                && p.morpho_borrows.is_empty())
+            if scenario.morpho_markets.is_empty()
+                && !(p.morpho_supplies.is_empty()
+                    && p.morpho_collateral.is_empty()
+                    && p.morpho_borrows.is_empty())
             {
                 return Err(invalid(
                     "positions",
@@ -231,6 +309,7 @@ impl World {
             withdrawals: Vec::new(),
             liquidators: Vec::new(),
             pending: BTreeSet::new(),
+            markets,
             published: Vec::new(),
             attempts: Vec::new(),
             horizon_ms: scenario.horizon_ms,
@@ -295,29 +374,57 @@ impl World {
         }
         Ok((world, initial))
     }
-}
 
-impl<P: Protocol + Clone> World<P> {
-    /// All supplies, then all borrows, in scenario order, at t = 0. Any failure rejects
-    /// the scenario.
+    /// All supplies (Morpho: then collateral), then all borrows, in scenario order, at
+    /// t = 0. Any failure rejects the scenario.
     fn open_positions(&mut self, scenario: &Scenario) -> Result<(), ScenarioError> {
         let prices = self.pool_prices();
+        let market = |name: &str, field| {
+            let markets = &scenario.morpho_markets;
+            markets
+                .iter()
+                .position(|m| m.name == name)
+                .ok_or(invalid(field, "unknown market"))
+        };
         for (account, p) in scenario.positions.iter().enumerate() {
+            let account = account as AccountId;
             for s in &p.supplies {
                 let reserve = asset_id(scenario, &s.asset, "positions.supplies.asset")?;
                 let amount = parse_u256(&s.amount, "positions.supplies.amount")?;
                 self.pool
-                    .supply(0, account as AccountId, reserve, amount)
+                    .supply(0, account, reserve, amount)
                     .map_err(|e| invalid("positions.supplies", e))?;
+            }
+            for s in &p.morpho_supplies {
+                let m = market(&s.market, "positions.morpho_supplies.market")?;
+                let amount = parse_u256(&s.amount, "positions.morpho_supplies.amount")?;
+                self.pool
+                    .supply(0, account, m, amount)
+                    .map_err(|e| invalid("positions.morpho_supplies", e))?;
+            }
+            for c in &p.morpho_collateral {
+                let m = market(&c.market, "positions.morpho_collateral.market")?;
+                let amount = parse_u256(&c.amount, "positions.morpho_collateral.amount")?;
+                self.pool
+                    .supply_collateral(0, account, m, amount)
+                    .map_err(|e| invalid("positions.morpho_collateral", e))?;
             }
         }
         for (account, p) in scenario.positions.iter().enumerate() {
+            let account = account as AccountId;
             for b in &p.borrows {
                 let reserve = asset_id(scenario, &b.asset, "positions.borrows.asset")?;
                 let amount = parse_u256(&b.amount, "positions.borrows.amount")?;
                 self.pool
-                    .borrow(0, account as AccountId, reserve, amount, &prices)
+                    .borrow(0, account, reserve, amount, &prices)
                     .map_err(|e| invalid("positions.borrows", e))?;
+            }
+            for b in &p.morpho_borrows {
+                let m = market(&b.market, "positions.morpho_borrows.market")?;
+                let amount = parse_u256(&b.amount, "positions.morpho_borrows.amount")?;
+                self.pool
+                    .borrow(0, account, m, amount, &prices)
+                    .map_err(|e| invalid("positions.morpho_borrows", e))?;
             }
         }
         Ok(())
@@ -390,12 +497,6 @@ fn asset_id(
         .ok_or(invalid(field, "unknown asset"))
 }
 
-// Restated, not imported: lensym-sim (MIT) does not depend on lensym-morpho (GPL) yet.
-/// Morpho's `WAD`, the LLTV bound.
-const WAD: U256 = U256::from_limbs([1_000_000_000_000_000_000, 0, 0, 0]);
-/// Morpho's `MAX_FEE`: 25%.
-const MORPHO_MAX_FEE: U256 = U256::from_limbs([250_000_000_000_000_000, 0, 0, 0]);
-
 /// Checks the Morpho parts of a scenario whose assets passed the shared checks.
 fn check_morpho(scenario: &Scenario) -> Result<(), ScenarioError> {
     // Aave's rule (reserve_config, AavePool), which the Morpho path skips.
@@ -428,7 +529,7 @@ fn check_morpho(scenario: &Scenario) -> Result<(), ScenarioError> {
         if parse_u256(&m.lltv, "morpho_markets.lltv")? >= WAD {
             return Err(invalid("morpho_markets.lltv", "must be < 1e18"));
         }
-        if parse_u256(&m.fee, "morpho_markets.fee")? > MORPHO_MAX_FEE {
+        if parse_u256(&m.fee, "morpho_markets.fee")? > MAX_FEE {
             return Err(invalid("morpho_markets.fee", "must be <= 0.25e18"));
         }
         if m.irm() == MorphoIrm::Unspecified {
@@ -688,6 +789,56 @@ impl<P: Protocol + Clone> Model for World<P> {
             put(U256::from(b));
         }
         h.finalize().into()
+    }
+}
+
+/// A path's [`World`] with the scenario's protocol: Morpho when `morpho_markets` is
+/// non-empty, else Aave. Runs as a [`Model`] like either.
+pub enum AnyWorld {
+    Aave(World<AavePool>),
+    Morpho(World<Morpho>),
+}
+
+macro_rules! each {
+    ($world:expr, $w:ident => $e:expr) => {
+        match $world {
+            AnyWorld::Aave($w) => $e,
+            AnyWorld::Morpho($w) => $e,
+        }
+    };
+}
+
+impl AnyWorld {
+    /// [`World::new`] or [`World::new_morpho`], by the scenario.
+    pub fn new(scenario: &Scenario) -> Result<(Self, Vec<(u64, Event)>), ScenarioError> {
+        Ok(if scenario.morpho_markets.is_empty() {
+            let (w, initial) = World::new(scenario)?;
+            (Self::Aave(w), initial)
+        } else {
+            let (w, initial) = World::new_morpho(scenario)?;
+            (Self::Morpho(w), initial)
+        })
+    }
+
+    /// See [`World::metrics`].
+    pub fn metrics(&self) -> PathMetrics {
+        each!(self, w => w.metrics())
+    }
+}
+
+impl Model for AnyWorld {
+    type Event = Event;
+
+    fn apply(&mut self, now: u64, e: &Event) {
+        each!(self, w => w.apply(now, e))
+    }
+
+    fn react(&self, now: u64, e: &Event, ctx: &mut Ctx<'_, Event>) {
+        each!(self, w => w.react(now, e, ctx))
+    }
+
+    fn state_hash(&self) -> [u8; 32] {
+        each!(self, w => w.state_hash())
     }
 }
 

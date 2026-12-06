@@ -81,6 +81,31 @@ fn result_does_not_depend_on_worker_count() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A Morpho scenario runs, and its result hash is its paths' log hashes.
+#[test]
+fn morpho_scenario_runs_deterministically() {
+    let s: Scenario = serde_json::from_str(include_str!(
+        "../../lensym-proto/tests/fixtures/morpho_scenario.json"
+    ))
+    .unwrap();
+    let root = tmp("morpho");
+    let never = AtomicBool::new(false);
+    let mut hashes = Vec::new();
+    for (id, workers) in [("one", 1), ("three", 3)] {
+        let mut sink = FileSink::create(&root, id).unwrap();
+        let summary = completed(run(&s, SEED, 3, workers, &mut sink, &never, |_| {}).unwrap());
+        hashes.push(summary.result_hash);
+    }
+    assert_eq!(hashes[0], hashes[1]);
+    let expected = result_hash((0..3).map(|p| {
+        let (w, initial) = lensym_sim::AnyWorld::new(&s).unwrap();
+        let (_, log) = lensym_engine::run_path(w, initial, s.horizon_ms, SEED, p, &never).unwrap();
+        log.hash()
+    }));
+    assert_eq!(hashes[0], expected);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn cancel_stops_and_keeps_written_paths() {
     let s = scenario();

@@ -23,7 +23,7 @@ use lensym_proto::v1::{
     StartRunResponse, StreamProgressRequest, StreamProgressResponse,
 };
 use lensym_runner::{FileSink, MAX_PATHS, Outcome, ResultSink, RunError};
-use lensym_sim::World;
+use lensym_sim::AnyWorld;
 use prost::Message;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, mpsc, watch};
@@ -276,7 +276,7 @@ fn validate(req: &StartRunRequest) -> Result<(), Status> {
     let Some(scenario) = &req.scenario else {
         return bad("scenario is required".into());
     };
-    match World::new(scenario) {
+    match AnyWorld::new(scenario) {
         Ok(_) => Ok(()),
         Err(e) => bad(format!("invalid scenario: {e}")),
     }

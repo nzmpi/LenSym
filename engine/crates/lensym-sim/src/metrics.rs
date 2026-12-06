@@ -5,6 +5,11 @@
 //!   last one, at the horizon, shows the final state.
 //! - USD values are wad USD at true prices; health factors use on-chain prices, as the
 //!   protocol does. Token amounts are token units; rates and utilisation are ray.
+//! - Per-market values are one entry per market: an Aave reserve (asset order) or a Morpho
+//!   market (scenario order), in the existing reserve columns. For Morpho, see
+//!   [`ReserveSnapshot`]; its health factor is LenSym's derived one (see
+//!   `lensym_morpho::Morpho`'s `health_factor`): the lowest over the account's borrowing
+//!   markets of `maxBorrow * 1e18 / borrowed`, rounded down.
 //! - The maximum oracle error and staleness are exact: the error changes only at price
 //!   steps and oracle arrivals, and staleness peaks just before an arrival or at the
 //!   horizon, which is where they are tracked.
@@ -40,7 +45,7 @@ pub struct PathMetrics {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub time_ms: u64,
-    /// One per reserve, in asset order.
+    /// One per market: Aave reserves in asset order, Morpho markets in scenario order.
     pub reserves: Vec<ReserveSnapshot>,
     /// One per asset.
     pub prices: Vec<PriceSnapshot>,
@@ -52,6 +57,10 @@ pub struct Snapshot {
     pub min_hf: U256,
 }
 
+/// One market, in the loan asset's token units. For Morpho: `cash` is supply minus borrow,
+/// the rates are APRs derived from the IRM's current per-second borrow rate (supply rate =
+/// borrow rate × utilisation × (1 − fee)), `deficit` is the bad debt socialised so far,
+/// `treasury_accrued` is the fee recipient's supply, and `treasury_fees` is 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReserveSnapshot {
     /// Token units.
@@ -96,6 +105,7 @@ pub struct LiquidationRecord {
     /// Index in `Scenario.liquidators`.
     pub liquidator: u32,
     pub borrower: AccountId,
+    /// Market ids (for Aave, reserve = asset index; for Morpho, both are the market).
     pub collateral: usize,
     pub debt: usize,
     /// Token units.
@@ -112,7 +122,7 @@ pub struct LiquidationRecord {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
-    /// Aave deficit per reserve at the horizon, token units.
+    /// Deficit per market at the horizon, loan token units.
     pub deficit: Vec<U256>,
     /// The same, wad USD at the horizon's true prices.
     pub deficit_usd: U256,
@@ -178,18 +188,20 @@ impl<P: Protocol + Clone> World<P> {
             collateral_usd: U256::ZERO,
             debt_usd: U256::ZERO,
         };
-        for (i, a) in self.assets.iter().enumerate() {
-            let p = self.pool.position(now_ms, account, i);
-            let value = |x| usd(x, a.true_price, a.unit);
-            v.collateral_usd = v.collateral_usd.saturating_add(value(p.collateral));
-            v.debt_usd = v.debt_usd.saturating_add(value(p.debt));
+        for m in 0..self.markets {
+            let p = self.pool.position(now_ms, account, m);
+            let assets = self.pool.market_assets(m);
+            let value = |x, a: usize| usd(x, self.assets[a].true_price, self.assets[a].unit);
+            let collateral = value(p.collateral, assets.collateral);
+            v.collateral_usd = v.collateral_usd.saturating_add(collateral);
+            v.debt_usd = v.debt_usd.saturating_add(value(p.debt, assets.loan));
         }
         v
     }
 
     /// The state at `now_ms`, read only.
     pub(crate) fn snapshot(&self, now_ms: u64) -> Snapshot {
-        let reserves = (0..self.assets.len())
+        let reserves = (0..self.markets)
             .map(|i| {
                 let r = self.pool.market_state(now_ms, i);
                 let total = r.cash.saturating_add(r.debt);
@@ -272,15 +284,13 @@ impl<P: Protocol + Clone> World<P> {
         let end = self.horizon_ms;
         let mut snapshots = self.tracker.snapshots.clone();
         snapshots.push(self.snapshot(end));
-        let deficit: Vec<U256> = (0..self.assets.len())
+        let deficit: Vec<U256> = (0..self.markets)
             .map(|i| self.pool.market_state(end, i).deficit)
             .collect();
-        let deficit_usd = deficit
-            .iter()
-            .zip(&self.assets)
-            .fold(U256::ZERO, |s, (&d, a)| {
-                s.saturating_add(usd(d, a.true_price, a.unit))
-            });
+        let deficit_usd = deficit.iter().enumerate().fold(U256::ZERO, |s, (m, &d)| {
+            let a = &self.assets[self.pool.market_assets(m).loan];
+            s.saturating_add(usd(d, a.true_price, a.unit))
+        });
         let insolvent_debt_usd = (0..self.accounts.len() as AccountId)
             .map(|a| self.account_value(end, a))
             .fold(U256::ZERO, |s, v| {

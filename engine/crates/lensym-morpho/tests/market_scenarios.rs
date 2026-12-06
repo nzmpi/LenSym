@@ -108,6 +108,9 @@ impl<'a> Replay<'a> {
                     collateral_token: index(&tokens, s(&m["collateralToken"])),
                     irm,
                     lltv: num(&m["lltv"]),
+                    // Unused: these vectors pass the oracle price to the calls.
+                    loan_decimals: 18,
+                    collateral_decimals: 18,
                 };
                 (s(&m["name"]), (params, s(&m["oracle"]), None))
             })
