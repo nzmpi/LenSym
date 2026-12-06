@@ -4,7 +4,7 @@ import { Link } from "./App.tsx";
 import { Badge, WarnIcon, startAndOpen } from "./Run.tsx";
 import { MAX_PATHS, fmt, parsePaths, randomSeed, seedOk } from "./run.ts";
 import { setNavGuard } from "./router.ts";
-import { applyEdits, changes, display, fixedParts, sections } from "./scenarioForm.ts";
+import { applyEdits, changes, display, fixedParts, protocol, sections } from "./scenarioForm.ts";
 
 const ErrIcon = ({ size = 14 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
@@ -50,6 +50,22 @@ export function Scenarios({ name, heading }: { name?: string; heading: Ref<HTMLH
   const [list, setList] = useState<ScenarioSummary[]>();
   const [err, setErr] = useState<ApiError>();
   const [reload, setReload] = useState(0);
+  const [protos, setProtos] = useState<Record<string, string>>({});
+  const key = (s: ScenarioSummary) => `${s.name}@${s.latestVersion}`;
+
+  // shortcut: the list has no spec, so fetch each scenario's latest to read its protocol; add a summary field if the list grows.
+  useEffect(() => {
+    let live = true;
+    list?.forEach((s) =>
+      api.scenario(s.name, s.latestVersion).then(
+        (d) => live && setProtos((p) => ({ ...p, [key(s)]: protocol(d.spec) })),
+        () => {},
+      ),
+    );
+    return () => {
+      live = false;
+    };
+  }, [list]);
 
   useEffect(() => {
     let live = true;
@@ -117,7 +133,7 @@ export function Scenarios({ name, heading }: { name?: string; heading: Ref<HTMLH
           >
             <span className="scn-name">{s.name}</span>
             <span className="hint">
-              v{s.latestVersion} · created {when(s.createdAt)}
+              {protos[key(s)] ? `${protos[key(s)]} · ` : ""}v{s.latestVersion} · created {when(s.createdAt)}
             </span>
           </Link>
         ))}
@@ -271,6 +287,7 @@ function Editor(props: {
             </select>
           </div>
         </div>
+        <span className="hint">Protocol: {protocol(data.spec)}</span>
         {data.spec.description ? <p className="desc">{String(data.spec.description)}</p> : null}
       </div>
 

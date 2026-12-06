@@ -38,6 +38,7 @@ import {
   type Log,
   type Spec,
 } from "./results.ts";
+import { protocol } from "./scenarioForm.ts";
 import { ErrorCard } from "./Scenarios.tsx";
 
 const enc = encodeURIComponent;
@@ -127,6 +128,7 @@ export function ResultsPage({
             <span>
               {r.scenarioId} v{r.scenarioVersion}
             </span>
+            {spec && <span>{protocol(spec)}</span>}
             <span>
               Seed <span className="mono">{r.seed}</span>
             </span>
