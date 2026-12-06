@@ -26,7 +26,7 @@ use lensym_market::bridge::Bridge;
 use lensym_market::liquidity::Depth;
 use lensym_market::oracle::{OnChainPrice, OracleFeed, Published};
 use lensym_market::price::{ParamError, PricePath, parse_u256};
-use lensym_proto::v1::Scenario;
+use lensym_proto::v1::{MarketAmount, MorphoIrm, Scenario};
 use lensym_protocol::{AccountId, Error as PoolError, Protocol, U256};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
@@ -143,6 +143,7 @@ impl World {
                 "more than 10,000 snapshots",
             ));
         }
+        let morpho = !scenario.morpho_markets.is_empty();
         let mut configs = Vec::new();
         let mut assets = Vec::new();
         for (i, a) in scenario.assets.iter().enumerate() {
@@ -155,7 +156,14 @@ impl World {
                     "must be >= 1e10 (one 8-decimal base unit)",
                 ));
             }
-            configs.push(reserve_config(a)?);
+            if !morpho {
+                configs.push(reserve_config(a)?);
+            } else if a.reserve.is_some() {
+                return Err(invalid(
+                    "reserve",
+                    "not allowed with morpho_markets: a scenario has Aave reserves or Morpho markets, not both",
+                ));
+            }
             let process = a
                 .price_process
                 .as_ref()
@@ -183,6 +191,14 @@ impl World {
                 ));
             }
         }
+        if morpho {
+            check_morpho(scenario)?;
+            // shortcut: the Morpho World is item 7; until then a valid Morpho scenario is refused here.
+            return Err(invalid(
+                "morpho_markets",
+                "Morpho scenarios are not runnable yet",
+            ));
+        }
         let n_assets = assets.len();
         let pool = AavePool::new(configs).map_err(|e| invalid("assets.reserve", e))?;
         for (a, r) in assets.iter_mut().zip(pool.reserves()) {
@@ -194,6 +210,15 @@ impl World {
         for p in &scenario.positions {
             if accounts.contains(&p.account) {
                 return Err(invalid("positions.account", "duplicate"));
+            }
+            if !(p.morpho_supplies.is_empty()
+                && p.morpho_collateral.is_empty()
+                && p.morpho_borrows.is_empty())
+            {
+                return Err(invalid(
+                    "positions",
+                    "morpho_supplies, morpho_collateral and morpho_borrows need morpho_markets",
+                ));
             }
             accounts.push(p.account.clone());
         }
@@ -363,6 +388,103 @@ fn asset_id(
         .iter()
         .position(|a| a.symbol == symbol)
         .ok_or(invalid(field, "unknown asset"))
+}
+
+// Restated, not imported: lensym-sim (MIT) does not depend on lensym-morpho (GPL) yet.
+/// Morpho's `WAD`, the LLTV bound.
+const WAD: U256 = U256::from_limbs([1_000_000_000_000_000_000, 0, 0, 0]);
+/// Morpho's `MAX_FEE`: 25%.
+const MORPHO_MAX_FEE: U256 = U256::from_limbs([250_000_000_000_000_000, 0, 0, 0]);
+
+/// Checks the Morpho parts of a scenario whose assets passed the shared checks.
+fn check_morpho(scenario: &Scenario) -> Result<(), ScenarioError> {
+    let markets = &scenario.morpho_markets;
+    for (i, m) in markets.iter().enumerate() {
+        if m.name.is_empty() {
+            return Err(invalid("morpho_markets.name", "is required"));
+        }
+        if markets[..i].iter().any(|n| n.name == m.name) {
+            return Err(invalid("morpho_markets.name", "duplicate"));
+        }
+        asset_id(scenario, &m.loan_asset, "morpho_markets.loan_asset")?;
+        asset_id(
+            scenario,
+            &m.collateral_asset,
+            "morpho_markets.collateral_asset",
+        )?;
+        if m.loan_asset == m.collateral_asset {
+            return Err(invalid(
+                "morpho_markets.collateral_asset",
+                "must differ from loan_asset",
+            ));
+        }
+        if parse_u256(&m.lltv, "morpho_markets.lltv")? >= WAD {
+            return Err(invalid("morpho_markets.lltv", "must be < 1e18"));
+        }
+        if parse_u256(&m.fee, "morpho_markets.fee")? > MORPHO_MAX_FEE {
+            return Err(invalid("morpho_markets.fee", "must be <= 0.25e18"));
+        }
+        if m.irm() == MorphoIrm::Unspecified {
+            return Err(invalid(
+                "morpho_markets.irm",
+                "must be MORPHO_IRM_ADAPTIVE_CURVE or MORPHO_IRM_NONE",
+            ));
+        }
+    }
+    let amounts = |list: &[MarketAmount], market: &'static str, amount: &'static str| {
+        for a in list {
+            if !markets.iter().any(|m| m.name == a.market) {
+                return Err(invalid(market, "unknown market"));
+            }
+            if parse_u256(&a.amount, amount)?.is_zero() {
+                return Err(invalid(amount, "must be > 0"));
+            }
+        }
+        Ok(())
+    };
+    let mut accounts: Vec<&str> = Vec::new();
+    for p in &scenario.positions {
+        if accounts.contains(&p.account.as_str()) {
+            return Err(invalid("positions.account", "duplicate"));
+        }
+        accounts.push(&p.account);
+        if !(p.supplies.is_empty() && p.borrows.is_empty()) {
+            return Err(invalid(
+                "positions",
+                "supplies and borrows are Aave's; a Morpho position uses morpho_supplies, morpho_collateral and morpho_borrows",
+            ));
+        }
+        amounts(
+            &p.morpho_supplies,
+            "positions.morpho_supplies.market",
+            "positions.morpho_supplies.amount",
+        )?;
+        amounts(
+            &p.morpho_collateral,
+            "positions.morpho_collateral.market",
+            "positions.morpho_collateral.amount",
+        )?;
+        amounts(
+            &p.morpho_borrows,
+            "positions.morpho_borrows.market",
+            "positions.morpho_borrows.amount",
+        )?;
+    }
+    if !scenario.withdrawals.is_empty() {
+        return Err(invalid(
+            "withdrawals",
+            "not supported in a Morpho scenario yet",
+        ));
+    }
+    Bridge::from_scenario(scenario)?;
+    for l in &scenario.liquidators {
+        if accounts.contains(&l.name.as_str()) {
+            return Err(invalid("liquidators.name", "duplicate account"));
+        }
+        accounts.push(&l.name);
+        Liquidator::new(scenario, l)?;
+    }
+    Ok(())
 }
 
 fn reserve_config(a: &lensym_proto::v1::Asset) -> Result<ReserveConfig, ScenarioError> {

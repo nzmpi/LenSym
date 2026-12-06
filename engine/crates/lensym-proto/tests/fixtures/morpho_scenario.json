@@ -1,0 +1,65 @@
+{
+  "name": "eth-crash-morpho",
+  "description": "The eth-crash fixture on two Morpho WETH/USDC markets that differ only in LLTV.",
+  "horizonMs": "86400000",
+  "snapshotIntervalMs": "3600000",
+  "assets": [
+    {
+      "symbol": "WETH",
+      "decimals": 18,
+      "initialPrice": "3000000000000000000000",
+      "priceProcess": {
+        "tickIntervalMs": "12000",
+        "gbm": { "drift": "-50000000000000000", "volatility": "800000000000000000" },
+        "shocks": [{ "atMs": "3600000", "multiplier": "600000000000000000" }]
+      },
+      "liquidity": { "depthUsd": "5000000000000000000000000" },
+      "oracle": { "heartbeatMs": "3600000", "deviationThresholdBps": 50, "latencyMs": "24000" }
+    },
+    {
+      "symbol": "USDC",
+      "decimals": 6,
+      "initialPrice": "1000000000000000000",
+      "priceProcess": {
+        "tickIntervalMs": "12000",
+        "gbm": { "drift": "0", "volatility": "10000000000000000" }
+      },
+      "liquidity": { "depthUsd": "50000000000000000000000000" },
+      "oracle": { "heartbeatMs": "86400000", "deviationThresholdBps": 10, "latencyMs": "12000" }
+    }
+  ],
+  "morphoMarkets": [
+    {
+      "name": "weth-usdc-86",
+      "loanAsset": "USDC",
+      "collateralAsset": "WETH",
+      "lltv": "860000000000000000",
+      "fee": "100000000000000000",
+      "irm": "MORPHO_IRM_ADAPTIVE_CURVE"
+    },
+    {
+      "name": "weth-usdc-945",
+      "loanAsset": "USDC",
+      "collateralAsset": "WETH",
+      "lltv": "945000000000000000",
+      "fee": "0",
+      "irm": "MORPHO_IRM_NONE"
+    }
+  ],
+  "positions": [
+    { "account": "lender", "morphoSupplies": [{ "market": "weth-usdc-86", "amount": "10000000000000" }] },
+    {
+      "account": "borrower-1",
+      "morphoCollateral": [{ "market": "weth-usdc-945", "amount": "100000000000000000000" }],
+      "morphoBorrows": [{ "market": "weth-usdc-945", "amount": "200000000000" }]
+    }
+  ],
+  "liquidators": [
+    {
+      "name": "bot-1",
+      "reactionDelayMs": "12000",
+      "capital": [{ "asset": "USDC", "amount": "1000000000000" }],
+      "gasCostUsd": "5000000000000000000"
+    }
+  ]
+}
