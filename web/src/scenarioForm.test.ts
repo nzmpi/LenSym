@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { applyEdits, changes, display, fixedParts, format, parse, sections } from "./scenarioForm.ts";
+import { applyEdits, changes, display, fixedParts, format, parse, protocol, sections } from "./scenarioForm.ts";
 
 const spec = JSON.parse(readFileSync(new URL("../../scenarios/bridge-outage.json", import.meta.url), "utf8"));
 const fields = sections(spec).flatMap((s) => s.fields);
@@ -72,4 +72,12 @@ test("the engine's limits are checked before saving", () => {
 test("an edit equal to the stored value is no change", () => {
   expect(changes(spec, fields, { horizon: "24.0", "a0.deviation": "0.50", "bridge.drop": "0" })).toEqual([]);
   expect(changes(spec, fields, { horizon: "x" }).map((x) => x.key)).toEqual(["horizon"]);
+});
+
+test("protocol is read from the scenario, and Morpho's fixed parts name its markets", () => {
+  const morpho = JSON.parse(readFileSync(new URL("../../scenarios/morpho-price-crash.json", import.meta.url), "utf8"));
+  expect(protocol(spec)).toBe("Aave v3");
+  expect(protocol(morpho)).toBe("Morpho Blue");
+  expect(fixedParts(morpho)[0]).toMatch(/^Morpho market parameters \(weth-usdx-86: .*LLTV/);
+  expect(fixedParts(spec)[0]).toMatch(/^Reserve parameters/);
 });

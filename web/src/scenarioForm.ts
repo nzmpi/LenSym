@@ -131,13 +131,18 @@ export function applyEdits(spec: Spec, fields: Field[], edits: Record<string, st
   return Object.keys(errors).length ? { errors } : { spec: out };
 }
 
+// A scenario with `morphoMarkets` is a Morpho Blue one (and has no Aave `reserves`); anything else is Aave v3.
+export const protocol = (spec: Spec) => (spec.morphoMarkets?.length ? "Morpho Blue" : "Aave v3");
+
 // What the form leaves alone, for the "Not editable" list.
 export function fixedParts(spec: Spec) {
   const assets: Spec[] = spec.assets ?? [];
   const liq: Spec[] = spec.liquidators ?? [];
   const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
   const parts = [
-    "Reserve parameters (LTV, liquidation threshold, bonus, reserve factor, protocol fee, rate strategy), decimals, price tick interval",
+    spec.morphoMarkets?.length
+      ? `Morpho market parameters (${spec.morphoMarkets.map((m: Spec) => m.name).join(", ")}: loan and collateral asset, LLTV, fee, interest rate model), decimals, price tick interval`
+      : "Reserve parameters (LTV, liquidation threshold, bonus, reserve factor, protocol fee, rate strategy), decimals, price tick interval",
     `${n(spec.positions?.length ?? 0, "position")}, ${n(liq.length, "liquidator")}${liq.length ? ` (${liq.map((l) => l.name).join(", ")})` : ""}`,
   ];
   for (const a of assets) {
