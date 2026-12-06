@@ -1698,6 +1698,7 @@ dependencies = [
  "lensym-aave",
  "lensym-engine",
  "lensym-market",
+ "lensym-morpho",
  "lensym-proto",
  "lensym-protocol",
  "prost",

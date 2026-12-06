@@ -4,9 +4,11 @@
 //!   or a successful liquidation, every liquidator looks for borrowers with a health
 //!   factor below 1 at on-chain prices. For each it opens one attempt per
 //!   (liquidator, borrower), `reaction_delay_ms` later.
-//! - Attempt: for every (collateral, debt) pair of the borrower, a dry run of the
-//!   liquidation repays up to the liquidator's wallet balance of the debt asset (the pool
-//!   applies the close factor). Profit, in USD at true prices, is the sale proceeds of
+//! - Attempt: for every (collateral, debt) market pair of the borrower, a dry run of the
+//!   liquidation repays up to the liquidator's wallet balance of the debt market's loan
+//!   asset. Aave applies its close factor. Morpho has none: the repay is limited by the
+//!   wallet and by the borrower's collateral (if the repay would seize more than the
+//!   collateral, all of it is seized and the rest of the debt socialised). Profit, in USD at true prices, is the sale proceeds of
 //!   the seized collateral after price impact, minus the debt repaid, minus gas. The most
 //!   profitable pair runs if its profit is > 0; otherwise nothing happens until the next
 //!   trigger. A failed or unprofitable attempt opens no new one.
@@ -17,17 +19,17 @@
 //! - shortcut: a health factor that drops below 1 through interest alone is seen at the
 //!   next trigger (normally the next oracle update, heartbeats included); add a periodic scan if
 //!   scenarios need it sooner.
-//! - Wallets sit outside the pool. `bridged_capital` is sent as one bridge message at
+//! - Wallets sit outside the pool, one balance per asset, shared across markets. `bridged_capital` is sent as one bridge message at
 //!   t = 0 and credited on arrival, or lost if dropped.
 
 use lensym_market::price::parse_u256;
 use lensym_proto::v1 as proto;
 use lensym_protocol::{
-    AccountId, HEALTH_FACTOR_LIQUIDATION_THRESHOLD, Liquidation, Protocol, U256,
+    AccountId, AssetId, HEALTH_FACTOR_LIQUIDATION_THRESHOLD, Liquidation, MarketId, U256,
 };
 
 use crate::metrics::{LiquidationRecord, usd};
-use crate::{LiquidationAttempt, ScenarioError, World, asset_id, invalid};
+use crate::{LiquidationAttempt, ScenarioError, SimProtocol, World, asset_id, invalid};
 
 /// One liquidator's parameters and state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,15 +79,18 @@ impl Liquidator {
 /// A dry-run liquidation and its outcome.
 struct Plan<P> {
     pool: P,
-    collateral: usize,
-    debt: usize,
+    collateral: MarketId,
+    debt: MarketId,
+    /// The collateral market's collateral asset and the debt market's loan asset.
+    seized_asset: AssetId,
+    repaid_asset: AssetId,
     result: Liquidation,
     /// Wad USD.
     proceeds: U256,
     profit: U256,
 }
 
-impl<P: Protocol + Clone> World<P> {
+impl<P: SimProtocol> World<P> {
     /// Opens an attempt for every (liquidator, borrower) with HF < 1 and none pending.
     pub(crate) fn scan(&mut self, now: u64) {
         if self.liquidators.is_empty() {
@@ -121,7 +126,7 @@ impl<P: Protocol + Clone> World<P> {
         let Some(plan) = self.best_plan(now, a) else {
             return false;
         };
-        let (c, d) = (plan.collateral, plan.debt);
+        let (c, d) = (plan.seized_asset, plan.repaid_asset);
         let (uc, ud) = (self.assets[c].unit, self.assets[d].unit);
         let bought = if c == d {
             plan.result.collateral_received
@@ -139,8 +144,8 @@ impl<P: Protocol + Clone> World<P> {
             time_ms: now,
             liquidator: a.liquidator,
             borrower: a.borrower,
-            collateral: c,
-            debt: d,
+            collateral: plan.collateral,
+            debt: plan.debt,
             debt_repaid: r.debt_repaid,
             collateral_seized: r.collateral_received,
             protocol_fee: r.protocol_fee,
@@ -157,14 +162,17 @@ impl<P: Protocol + Clone> World<P> {
         let id = (self.accounts.len() + a.liquidator as usize) as AccountId;
         let prices = self.pool_prices();
         let mut best: Option<Plan<P>> = None;
-        for (c, d) in self.pool.liquidation_pairs(a.borrower) {
+        for (mc, md) in self.pool.liquidation_pairs(a.borrower) {
+            let c = self.pool.market_assets(mc).collateral;
+            let d = self.pool.market_assets(md).loan;
             if l.wallet[d].is_zero() {
                 continue;
             }
             // shortcut: clones the whole pool per pair and attempt; fine at M3 sizes,
             // revisit for Monte Carlo runs with many accounts (M4).
             let mut pool = self.pool.clone();
-            let Ok(result) = pool.liquidate(now, id, a.borrower, c, d, l.wallet[d], &prices) else {
+            let Ok(result) = pool.liquidate(now, id, a.borrower, mc, md, l.wallet[d], &prices)
+            else {
                 continue;
             };
             let (ac, ad) = (&self.assets[c], &self.assets[d]);
@@ -185,8 +193,10 @@ impl<P: Protocol + Clone> World<P> {
             if best.as_ref().is_none_or(|b| profit > b.profit) {
                 best = Some(Plan {
                     pool,
-                    collateral: c,
-                    debt: d,
+                    collateral: mc,
+                    debt: md,
+                    seized_asset: c,
+                    repaid_asset: d,
                     result,
                     proceeds,
                     profit,

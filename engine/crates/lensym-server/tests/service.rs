@@ -158,7 +158,7 @@ async fn bad_requests_are_rejected() {
         let err = c.start_run(r).await.unwrap_err();
         assert_eq!(err.code(), Code::InvalidArgument, "{err:?}");
     }
-    // A valid Morpho scenario is refused until the engine can run one.
+    // A Morpho scenario is validated as one.
     let mut morpho = req("x", 1);
     let s = morpho.scenario.as_mut().unwrap();
     s.assets.iter_mut().for_each(|a| a.reserve = None);
@@ -168,13 +168,13 @@ async fn bad_requests_are_rejected() {
         name: "m".into(),
         loan_asset: s.assets[1].symbol.clone(),
         collateral_asset: s.assets[0].symbol.clone(),
-        lltv: "860000000000000000".into(),
+        lltv: "1000000000000000000".into(),
         fee: "0".into(),
         irm: MorphoIrm::AdaptiveCurve as i32,
     }];
     let err = c.start_run(morpho).await.unwrap_err();
     assert_eq!(err.code(), Code::InvalidArgument);
-    assert!(err.message().contains("not runnable yet"), "{err:?}");
+    assert!(err.message().contains("morpho_markets.lltv"), "{err:?}");
     assert_eq!(
         stream(&mut c, "x").await.unwrap_err().code(),
         Code::NotFound
