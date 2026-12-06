@@ -2,12 +2,13 @@
 name = "lensym-morpho"
 version = "0.1.0"
 edition.workspace = true
-# Will hold the port of morpho-blue's GPL-2.0-or-later Morpho.sol. The files ported so far are
-# MIT (Morpho Association); each keeps that notice in its header.
+# Ports morpho-blue's GPL-2.0-or-later Morpho.sol (src/morpho.rs); the maths files are ported
+# from MIT files (Morpho Association) and keep that notice in their headers.
 license = "GPL-2.0-or-later"
 publish = false
 
 [dependencies]
+lensym-protocol = { path = "../lensym-protocol" }
 ruint = "=1.21.1"
 
 [dev-dependencies]

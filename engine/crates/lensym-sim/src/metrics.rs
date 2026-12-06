@@ -191,7 +191,7 @@ impl<P: Protocol + Clone> World<P> {
     pub(crate) fn snapshot(&self, now_ms: u64) -> Snapshot {
         let reserves = (0..self.assets.len())
             .map(|i| {
-                let r = self.pool.reserve_state(now_ms, i);
+                let r = self.pool.market_state(now_ms, i);
                 let total = r.cash.saturating_add(r.debt);
                 ReserveSnapshot {
                     supplied: r.supplied,
@@ -273,7 +273,7 @@ impl<P: Protocol + Clone> World<P> {
         let mut snapshots = self.tracker.snapshots.clone();
         snapshots.push(self.snapshot(end));
         let deficit: Vec<U256> = (0..self.assets.len())
-            .map(|i| self.pool.reserve_state(end, i).deficit)
+            .map(|i| self.pool.market_state(end, i).deficit)
             .collect();
         let deficit_usd = deficit
             .iter()

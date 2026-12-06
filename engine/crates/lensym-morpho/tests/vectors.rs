@@ -13,15 +13,17 @@ use serde_json::Value;
 
 const DIR: &str = "../../../contracts/morpho/vectors";
 
-/// Vector files replayed by a test in this file.
+/// Vector files replayed by a test in this file, or (`market_scenarios.json`) in
+/// `market_scenarios.rs`.
 const REPLAYED: &[&str] = &[
     "math_lib.json",
     "shares_math_lib.json",
     "adaptive_curve_irm_lib.json",
     "exp_lib.json",
+    "market_scenarios.json",
 ];
 /// Committed vector files with no Rust replay yet. A file moves to `REPLAYED` with its test.
-const NOT_YET_REPLAYED: &[&str] = &["market_scenarios.json"];
+const NOT_YET_REPLAYED: &[&str] = &[];
 
 /// Every `contracts/morpho/vectors/*.json` must be listed, so a new file can't go unchecked
 /// silently.

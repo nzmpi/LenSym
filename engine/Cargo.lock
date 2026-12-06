@@ -1631,6 +1631,7 @@ dependencies = [
 name = "lensym-morpho"
 version = "0.1.0"
 dependencies = [
+ "lensym-protocol",
  "ruint",
  "serde_json",
 ]
