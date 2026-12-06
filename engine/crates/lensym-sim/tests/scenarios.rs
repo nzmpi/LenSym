@@ -2,10 +2,13 @@
 //! shows the stress it is named after (one path, fixed seed; exact hashes are M4's).
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+use lensym_engine::run_path;
 
 use lensym_proto::v1::Scenario;
 use lensym_sim::metrics::PathMetrics;
-use lensym_sim::run;
+use lensym_sim::{AnyWorld, run};
 
 const HOUR: u64 = 3_600_000;
 const WETH: usize = 0;
@@ -32,7 +35,7 @@ fn first_liquidation(m: &PathMetrics) -> u64 {
 }
 
 #[test]
-fn exactly_the_three_bundled_scenarios() {
+fn exactly_the_bundled_scenarios() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scenarios");
     let mut names: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
@@ -45,9 +48,20 @@ fn exactly_the_three_bundled_scenarios() {
         [
             "bridge-outage.json",
             "delayed-oracle.json",
+            "morpho-price-crash.json",
             "price-crash.json"
         ]
     );
+}
+
+#[test]
+fn morpho_price_crash_liquidates() {
+    let s = load("morpho-price-crash");
+    let (w, initial) = AnyWorld::new(&s).unwrap();
+    assert!(matches!(w, AnyWorld::Morpho(_)));
+    let never = AtomicBool::new(false);
+    let (w, _) = run_path(w, initial, s.horizon_ms, 1, 0, &never).unwrap();
+    assert!(w.metrics().summary.liquidations > 0);
 }
 
 /// Index of `slow-bot` in `liquidators`.

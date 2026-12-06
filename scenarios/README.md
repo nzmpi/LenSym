@@ -48,16 +48,14 @@ Sourced (Morpho Blue pinned at `main` `e9df9fba6288dec1323ad10d57e915f9089098ec`
 
 | Value | Scenario field | Source |
 |---|---|---|
-| AdaptiveCurveIrm: target utilisation 90%, rate at target starts at 4%/year | `irm` `MORPHO_IRM_ADAPTIVE_CURVE` | Constants L20, L24, as cited in `engine/crates/lensym-morpho/src/adaptive_curve_irm.rs` |
-| Fee cap `MAX_FEE` 25% (the scenario's fee must stay below it) | `fee` | Constants L5, as cited in `engine/crates/lensym-morpho/src/morpho.rs` |
-| Liquidation incentive factor min(1.15, 1/(1 - 0.3(1 - lltv))): 1.0638 at 86% | none (computed by the engine) | Constants L11 (cursor 0.3), L14 (max 1.15), as cited in `engine/crates/lensym-morpho/src/morpho.rs` |
+| AdaptiveCurveIrm: target utilisation 90%, rate at target starts at 4%/year | `irm` `MORPHO_IRM_ADAPTIVE_CURVE` | `src/periphery/adaptive-curve-irm/libraries/ConstantsLib.sol` L20, L24 |
+| Fee cap `MAX_FEE` 25% (the scenario's fee must not exceed it) | `fee` | `src/libraries/ConstantsLib.sol` L5 |
+| Liquidation incentive factor min(1.15, 1/(1 - 0.3(1 - lltv))): 1.0438 at 86% | none (computed by the engine) | `src/libraries/ConstantsLib.sol` L11 (cursor 0.3), L14 (max 1.15) |
 | USDX 6 decimals, WETH 18 decimals | `decimals` | as for the Aave scenarios |
-
-The submodule is not checked out in the working tree, so the line numbers are the engine's citations, not re-read here.
 
 Illustrative (not verified against a real market):
 
-- LLTV 86%. It is a value Morpho governance has enabled on mainnet as far as the authors know, but this was not checked against the chain; the engine does not check it either. A real market needs an enabled LLTV.
+- LLTV 86%: not checked against governance-enabled LLTVs (`Morpho.sol` L153 requires one); the engine does not check it.
 - Fee 0 (no protocol fee). Real markets may set up to 25%.
 - WETH/USDX is not a real market; USDX is a stand-in loan token. The oracle is the scenario's own price oracle, not a Morpho oracle contract.
 - The lender supplies 5M USDX to the market; each borrower posts 100 WETH as collateral.
