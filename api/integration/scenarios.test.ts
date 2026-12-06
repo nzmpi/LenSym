@@ -45,10 +45,10 @@ const post = (name: string, payload: unknown) =>
   app.inject({ method: "POST", url: `/scenarios/${name}/versions`, payload: payload as object });
 
 test("seeding adds every bundled file once; a restart changes nothing", async () => {
-  expect(await seedScenarios(pool, dir)).toHaveLength(3);
+  expect(await seedScenarios(pool, dir)).toHaveLength(4);
   expect(await seedScenarios(pool, dir)).toEqual([]);
   const list = (await app.inject("/scenarios")).json();
-  expect(list.map((s: { name: string }) => s.name)).toEqual(["bridge-outage", "delayed-oracle", "price-crash"]);
+  expect(list.map((s: { name: string }) => s.name)).toEqual(["bridge-outage", "delayed-oracle", "morpho-price-crash", "price-crash"]);
   expect(list.every((s: { latestVersion: number }) => s.latestVersion === 1)).toBe(true);
 });
 
