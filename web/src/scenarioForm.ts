@@ -131,7 +131,7 @@ export function applyEdits(spec: Spec, fields: Field[], edits: Record<string, st
   return Object.keys(errors).length ? { errors } : { spec: out };
 }
 
-// A scenario with `morphoMarkets` is a Morpho Blue one (and has no Aave `reserves`); anything else is Aave v3.
+// A scenario with `morphoMarkets` is a Morpho Blue one (and no asset has a `reserve`); anything else is Aave v3.
 export const protocol = (spec: Spec) => (spec.morphoMarkets?.length ? "Morpho Blue" : "Aave v3");
 
 // What the form leaves alone, for the "Not editable" list.

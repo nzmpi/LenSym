@@ -51,13 +51,14 @@ export function Scenarios({ name, heading }: { name?: string; heading: Ref<HTMLH
   const [err, setErr] = useState<ApiError>();
   const [reload, setReload] = useState(0);
   const [protos, setProtos] = useState<Record<string, string>>({});
+  const key = (s: ScenarioSummary) => `${s.name}@${s.latestVersion}`;
 
   // shortcut: the list has no spec, so fetch each scenario's latest to read its protocol; add a summary field if the list grows.
   useEffect(() => {
     let live = true;
     list?.forEach((s) =>
       api.scenario(s.name, s.latestVersion).then(
-        (d) => live && setProtos((p) => ({ ...p, [s.name + "@" + s.latestVersion]: protocol(d.spec) })),
+        (d) => live && setProtos((p) => ({ ...p, [key(s)]: protocol(d.spec) })),
         () => {},
       ),
     );
@@ -132,7 +133,7 @@ export function Scenarios({ name, heading }: { name?: string; heading: Ref<HTMLH
           >
             <span className="scn-name">{s.name}</span>
             <span className="hint">
-              {protos[s.name + "@" + s.latestVersion] ? `${protos[s.name + "@" + s.latestVersion]} · ` : ""}v{s.latestVersion} · created {when(s.createdAt)}
+              {protos[key(s)] ? `${protos[key(s)]} · ` : ""}v{s.latestVersion} · created {when(s.createdAt)}
             </span>
           </Link>
         ))}
