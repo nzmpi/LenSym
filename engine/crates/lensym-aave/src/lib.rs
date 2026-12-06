@@ -15,8 +15,12 @@ pub mod token_math;
 
 pub use lensym_math::U256;
 pub use lensym_protocol::{
-    AccountId, Error, Liquidation, Position, Protocol, ReserveId, ReserveState,
+    AccountId, AssetId, Error, Liquidation, MarketAssets, MarketId, MarketState, Position, Protocol,
 };
+/// Index of a reserve, in the order the pool was created with: both its [`MarketId`] and its
+/// [`AssetId`].
+pub type ReserveId = usize;
+
 pub use pool::{AavePool, Reserve, ReserveConfig, UserReserve};
 
 /// `IPool.getUserAccountData`, plus whether any collateral has zero LTV.

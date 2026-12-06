@@ -38,7 +38,8 @@ use crate::token_math::{
     v_token_burn_scaled, v_token_mint_scaled,
 };
 use crate::{
-    AccountData, AccountId, Error, Liquidation, Position, Protocol, ReserveId, ReserveState,
+    AccountData, AccountId, Error, Liquidation, MarketAssets, MarketState, Position, Protocol,
+    ReserveId,
 };
 
 /// A reserve's risk configuration. Percentages in bps.
@@ -683,6 +684,29 @@ impl Protocol for AavePool {
         })
     }
 
+    /// An Aave supply is the collateral (if enabled): `supply`.
+    fn supply_collateral(
+        &mut self,
+        now_ms: u64,
+        account: AccountId,
+        reserve: ReserveId,
+        amount: U256,
+    ) -> Result<(), Error> {
+        self.supply(now_ms, account, reserve, amount)
+    }
+
+    /// An Aave supply is the collateral (if enabled): `withdraw`.
+    fn withdraw_collateral(
+        &mut self,
+        now_ms: u64,
+        account: AccountId,
+        reserve: ReserveId,
+        amount: U256,
+        prices: &[U256],
+    ) -> Result<U256, Error> {
+        self.withdraw(now_ms, account, reserve, amount, prices)
+    }
+
     /// What PoolConfigurator does around a parameter change (`setReserveFactor` L279/L287):
     /// `executeSyncIndexesState` then `executeSyncRatesState`, for every reserve. Rates are
     /// refreshed because accrual changes the utilization they depend on.
@@ -746,12 +770,12 @@ impl Protocol for AavePool {
     }
 
     /// Cash is the virtual underlying balance; treasury amounts are aToken balances.
-    fn reserve_state(&self, now_ms: u64, reserve: ReserveId) -> ReserveState {
+    fn market_state(&self, now_ms: u64, reserve: ReserveId) -> MarketState {
         let (income, debt_index) = self.indexes(now_ms, reserve);
         let r = &self.reserves[reserve];
         let d = &r.data;
         let tokens = |scaled| a_token_balance(scaled, income).unwrap_or(U256::MAX);
-        ReserveState {
+        MarketState {
             supplied: tokens(d.scaled_a_token_supply),
             debt: v_token_balance(d.scaled_variable_debt, debt_index).unwrap_or(U256::MAX),
             cash: d.virtual_underlying_balance,
@@ -760,6 +784,15 @@ impl Protocol for AavePool {
             deficit: d.deficit,
             treasury_accrued: tokens(d.accrued_to_treasury),
             treasury_fees: tokens(r.treasury_scaled),
+        }
+    }
+
+    /// A reserve lends and is the collateral of its own asset.
+    fn market_assets(&self, reserve: ReserveId) -> MarketAssets {
+        self.check_reserve(reserve).expect("valid reserve id");
+        MarketAssets {
+            loan: reserve,
+            collateral: reserve,
         }
     }
 
