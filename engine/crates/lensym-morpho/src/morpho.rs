@@ -692,6 +692,38 @@ impl Morpho {
         self.atomic(id, |m, fr| m.set_fee(now, fr, fee))
     }
 
+    /// LenSym's health factor of `account` in market `id` alone (see the `Protocol`
+    /// `health_factor`): `wDivDown(maxBorrow, borrowed)` after accrual to `now_ms`, wad;
+    /// `U256::MAX` without debt.
+    pub fn market_health_factor(
+        &self,
+        now_ms: u64,
+        account: AccountId,
+        id: MarketId,
+        prices: &[U256],
+    ) -> Result<U256, Error> {
+        let m = self.markets.get(id).ok_or(Error::UnknownReserve)?;
+        let p = m.position(account);
+        if p.borrow_shares == 0 {
+            return Ok(U256::MAX);
+        }
+        let (market, _, _) = math(m.accrued(block_timestamp(now_ms)))?;
+        let borrowed = math(to_assets_up(
+            u(p.borrow_shares),
+            u(market.total_borrow_assets),
+            u(market.total_borrow_shares),
+        ))?;
+        let max_borrow = math(w_mul_down(
+            math(mul_div_down(
+                u(p.collateral),
+                market_price(&m.params, prices)?,
+                ORACLE_PRICE_SCALE,
+            ))?,
+            m.params.lltv,
+        ))?;
+        math(w_div_down(max_borrow, borrowed))
+    }
+
     /// `accrueInterest` (L474-479).
     pub fn accrue_interest(&mut self, now: u64, id: MarketId) -> Result<(), Error> {
         self.atomic(id, |m, fr| m.accrue(now, fr))
@@ -933,28 +965,9 @@ impl Protocol for Morpho {
         account: AccountId,
         prices: &[U256],
     ) -> Result<U256, Error> {
-        let now = block_timestamp(now_ms);
         let mut hf = U256::MAX;
-        for m in &self.markets {
-            let p = m.position(account);
-            if p.borrow_shares == 0 {
-                continue;
-            }
-            let (market, _, _) = math(m.accrued(now))?;
-            let borrowed = math(to_assets_up(
-                u(p.borrow_shares),
-                u(market.total_borrow_assets),
-                u(market.total_borrow_shares),
-            ))?;
-            let max_borrow = math(w_mul_down(
-                math(mul_div_down(
-                    u(p.collateral),
-                    market_price(&m.params, prices)?,
-                    ORACLE_PRICE_SCALE,
-                ))?,
-                m.params.lltv,
-            ))?;
-            hf = hf.min(math(w_div_down(max_borrow, borrowed))?);
+        for market in 0..self.markets.len() {
+            hf = hf.min(self.market_health_factor(now_ms, account, market, prices)?);
         }
         Ok(hf)
     }

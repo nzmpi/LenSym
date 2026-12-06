@@ -116,6 +116,51 @@ pub struct Withdrawal {
     pub outcome: Option<Result<U256, PoolError>>,
 }
 
+/// What the sim needs from a protocol beyond [`Protocol`].
+pub trait SimProtocol: Protocol + Clone {
+    /// Markets are isolated (Morpho): collateral backs only its own market's debt. Otherwise
+    /// all collateral backs all debt (Aave).
+    const ISOLATED: bool;
+
+    /// The health factor of `account` in `market` alone; only called when [`Self::ISOLATED`].
+    fn market_health_factor(
+        &self,
+        now_ms: u64,
+        account: AccountId,
+        market: usize,
+        prices: &[U256],
+    ) -> Result<U256, PoolError>;
+}
+
+impl SimProtocol for AavePool {
+    const ISOLATED: bool = false;
+
+    /// The account's health factor: Aave's collateral is shared.
+    fn market_health_factor(
+        &self,
+        now_ms: u64,
+        account: AccountId,
+        _market: usize,
+        prices: &[U256],
+    ) -> Result<U256, PoolError> {
+        self.health_factor(now_ms, account, prices)
+    }
+}
+
+impl SimProtocol for Morpho {
+    const ISOLATED: bool = true;
+
+    fn market_health_factor(
+        &self,
+        now_ms: u64,
+        account: AccountId,
+        market: usize,
+        prices: &[U256],
+    ) -> Result<U256, PoolError> {
+        Morpho::market_health_factor(self, now_ms, account, market, prices)
+    }
+}
+
 /// The state of one path, with protocol `P`.
 pub struct World<P = AavePool> {
     pool: P,
@@ -271,7 +316,7 @@ impl World<Morpho> {
     }
 }
 
-impl<P: Protocol + Clone> World<P> {
+impl<P: SimProtocol> World<P> {
     /// The protocol-independent rest of the constructors.
     fn assemble(
         scenario: &Scenario,
@@ -620,7 +665,7 @@ fn reserve_config(a: &lensym_proto::v1::Asset) -> Result<ReserveConfig, Scenario
     })
 }
 
-impl<P: Protocol + Clone> Model for World<P> {
+impl<P: SimProtocol> Model for World<P> {
     type Event = Event;
 
     fn apply(&mut self, now: u64, e: &Event) {

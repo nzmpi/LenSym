@@ -2,7 +2,7 @@
 
 use std::sync::atomic::AtomicBool;
 
-use lensym_engine::{EventLog, run_path};
+use lensym_engine::{EventLog, Model, replay, run_path};
 use lensym_morpho::Morpho;
 use lensym_proto::v1::{
     Event, Liquidator, MarketAmount, MorphoIrm, PriceShock, Scenario, TokenAmount, Withdrawal,
@@ -98,6 +98,9 @@ fn morpho_scenario_is_deterministic() {
     assert!(matches!(a, AnyWorld::Morpho(_)));
     assert_eq!(log_a.hash(), log_b.hash());
     assert_eq!(a.metrics(), b.metrics());
+    assert_eq!(a.state_hash(), b.state_hash());
+    let (fresh, _) = AnyWorld::new(&s).unwrap();
+    assert_eq!(replay(fresh, &log_a).state_hash(), a.state_hash());
     assert_ne!(log_a.hash(), run_any(&s, 8, 0).1.hash());
     // The WETH shock (x0.6 at 1 h) gets borrower-1 liquidated.
     let m = a.metrics();
@@ -319,4 +322,26 @@ fn aave_scenario_rejects_morpho_positions() {
     assert_eq!(World::new(&s).err().unwrap().field, "positions");
     // World::new is Aave's.
     assert_eq!(World::new(&morpho()).err().unwrap().field, "morpho_markets");
+}
+
+/// Isolated markets: collateral in a healthy market neither covers nor makes liquidatable
+/// another market's debt.
+#[test]
+fn morpho_shortfall_and_liquidatable_debt_are_per_market() {
+    let mut s = crash(0);
+    s.liquidators.clear();
+    let usd = |x: U256| x * U256::from(10u64.pow(12));
+    // At 1800 USD, the 94.5% market is 20k USD short: 200k debt, 180k collateral.
+    let m = run_morpho(&s).metrics();
+    assert_eq!(m.summary.insolvent_debt_usd, usd(usdc(20_000)));
+    // A healthy 86% market for the same borrower: 100 WETH backing 1 USDC unit.
+    let p = &mut s.positions[1];
+    p.morpho_collateral
+        .push(amount("weth-usdc-86", &weth(100).to_string()));
+    p.morpho_borrows.push(amount("weth-usdc-86", "1"));
+    let m = run_morpho(&s).metrics();
+    assert_eq!(m.summary.insolvent_debt_usd, usd(usdc(20_000)));
+    // Only the 94.5% market's debt is liquidatable.
+    let end = m.snapshots.last().unwrap();
+    assert_eq!(end.liquidatable_debt_usd, usd(usdc(200_000)));
 }

@@ -14,10 +14,10 @@
 //!   steps and oracle arrivals, and staleness peaks just before an arrival or at the
 //!   horizon, which is where they are tracked.
 
-use lensym_protocol::{AccountId, HEALTH_FACTOR_LIQUIDATION_THRESHOLD, Protocol, U256};
+use lensym_protocol::{AccountId, HEALTH_FACTOR_LIQUIDATION_THRESHOLD, U256};
 use ruint::uint;
 
-use crate::World;
+use crate::{SimProtocol, World};
 
 /// At most this many snapshots per path.
 pub const MAX_SNAPSHOTS: u64 = 10_000;
@@ -51,7 +51,7 @@ pub struct Snapshot {
     pub prices: Vec<PriceSnapshot>,
     /// Accounts with debt, by [`HF_BUCKET_EDGES`]; 7 buckets.
     pub hf_buckets: Vec<HfBucket>,
-    /// Debt of accounts with HF < 1, wad USD.
+    /// Debt of accounts with HF < 1 (Morpho: of their markets with HF < 1), wad USD.
     pub liquidatable_debt_usd: U256,
     /// Lowest HF of an account with debt; `U256::MAX` if none.
     pub min_hf: U256,
@@ -126,8 +126,8 @@ pub struct Summary {
     pub deficit: Vec<U256>,
     /// The same, wad USD at the horizon's true prices.
     pub deficit_usd: U256,
-    /// Sum over accounts of debt minus collateral where collateral is worth less, wad USD
-    /// at the horizon's true prices. Separate from (never added to) the deficit.
+    /// Sum over accounts (Morpho: over each account's markets) of debt minus collateral where
+    /// collateral is worth less, wad USD at the horizon's true prices. Separate from (never added to) the deficit.
     pub insolvent_debt_usd: U256,
     pub liquidations: u64,
     pub debt_repaid_usd: U256,
@@ -179,24 +179,68 @@ fn error_bps(on_chain: U256, truth: U256) -> i64 {
 struct AccountValue {
     collateral_usd: U256,
     debt_usd: U256,
+    /// Debt not covered by the collateral backing it: over all markets for Aave, summed
+    /// per market for isolated markets (Morpho).
+    shortfall_usd: U256,
 }
 
-impl<P: Protocol + Clone> World<P> {
+impl<P: SimProtocol> World<P> {
     /// The account's collateral and debt at `now_ms`, wad USD at true prices.
     fn account_value(&self, now_ms: u64, account: AccountId) -> AccountValue {
         let mut v = AccountValue {
             collateral_usd: U256::ZERO,
             debt_usd: U256::ZERO,
+            shortfall_usd: U256::ZERO,
         };
         for m in 0..self.markets {
-            let p = self.pool.position(now_ms, account, m);
-            let assets = self.pool.market_assets(m);
-            let value = |x, a: usize| usd(x, self.assets[a].true_price, self.assets[a].unit);
-            let collateral = value(p.collateral, assets.collateral);
+            let (collateral, debt) = self.market_value(now_ms, account, m);
             v.collateral_usd = v.collateral_usd.saturating_add(collateral);
-            v.debt_usd = v.debt_usd.saturating_add(value(p.debt, assets.loan));
+            v.debt_usd = v.debt_usd.saturating_add(debt);
+            if P::ISOLATED {
+                let short = debt.saturating_sub(collateral);
+                v.shortfall_usd = v.shortfall_usd.saturating_add(short);
+            }
+        }
+        if !P::ISOLATED {
+            v.shortfall_usd = v.debt_usd.saturating_sub(v.collateral_usd);
         }
         v
+    }
+
+    /// The account's (collateral, debt) in market `m` at `now_ms`, wad USD at true prices.
+    fn market_value(&self, now_ms: u64, account: AccountId, m: usize) -> (U256, U256) {
+        let p = self.pool.position(now_ms, account, m);
+        let assets = self.pool.market_assets(m);
+        let value = |x, a: usize| usd(x, self.assets[a].true_price, self.assets[a].unit);
+        (
+            value(p.collateral, assets.collateral),
+            value(p.debt, assets.loan),
+        )
+    }
+
+    /// The liquidatable part of the debt of an account with HF < 1: all of it for Aave, the
+    /// debt of its markets with HF < 1 for isolated markets.
+    fn liquidatable_debt(
+        &self,
+        now_ms: u64,
+        account: AccountId,
+        v: &AccountValue,
+        prices: &[U256],
+    ) -> U256 {
+        if !P::ISOLATED {
+            return v.debt_usd;
+        }
+        (0..self.markets)
+            .filter(|&m| {
+                // As for the account's HF, a market whose HF cannot be computed counts.
+                self.pool
+                    .market_health_factor(now_ms, account, m, prices)
+                    .unwrap_or(U256::ZERO)
+                    < HEALTH_FACTOR_LIQUIDATION_THRESHOLD
+            })
+            .fold(U256::ZERO, |s, m| {
+                s.saturating_add(self.market_value(now_ms, account, m).1)
+            })
     }
 
     /// The state at `now_ms`, read only.
@@ -250,7 +294,8 @@ impl<P: Protocol + Clone> World<P> {
             b.accounts += 1;
             b.debt_usd = b.debt_usd.saturating_add(v.debt_usd);
             if hf < HEALTH_FACTOR_LIQUIDATION_THRESHOLD {
-                liquidatable_debt_usd = liquidatable_debt_usd.saturating_add(v.debt_usd);
+                let debt = self.liquidatable_debt(now_ms, account, &v, &pool_prices);
+                liquidatable_debt_usd = liquidatable_debt_usd.saturating_add(debt);
             }
         }
         Snapshot {
@@ -293,9 +338,7 @@ impl<P: Protocol + Clone> World<P> {
         });
         let insolvent_debt_usd = (0..self.accounts.len() as AccountId)
             .map(|a| self.account_value(end, a))
-            .fold(U256::ZERO, |s, v| {
-                s.saturating_add(v.debt_usd.saturating_sub(v.collateral_usd))
-            });
+            .fold(U256::ZERO, |s, v| s.saturating_add(v.shortfall_usd));
 
         let liq = &self.tracker.liquidations;
         let sum = |f: fn(&LiquidationRecord) -> U256| {

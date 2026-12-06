@@ -25,11 +25,11 @@
 use lensym_market::price::parse_u256;
 use lensym_proto::v1 as proto;
 use lensym_protocol::{
-    AccountId, AssetId, HEALTH_FACTOR_LIQUIDATION_THRESHOLD, Liquidation, MarketId, Protocol, U256,
+    AccountId, AssetId, HEALTH_FACTOR_LIQUIDATION_THRESHOLD, Liquidation, MarketId, U256,
 };
 
 use crate::metrics::{LiquidationRecord, usd};
-use crate::{LiquidationAttempt, ScenarioError, World, asset_id, invalid};
+use crate::{LiquidationAttempt, ScenarioError, SimProtocol, World, asset_id, invalid};
 
 /// One liquidator's parameters and state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,7 +90,7 @@ struct Plan<P> {
     profit: U256,
 }
 
-impl<P: Protocol + Clone> World<P> {
+impl<P: SimProtocol> World<P> {
     /// Opens an attempt for every (liquidator, borrower) with HF < 1 and none pending.
     pub(crate) fn scan(&mut self, now: u64) {
         if self.liquidators.is_empty() {
