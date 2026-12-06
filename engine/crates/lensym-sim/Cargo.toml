@@ -9,6 +9,8 @@ publish = false
 lensym-aave = { path = "../lensym-aave" }
 lensym-engine = { path = "../lensym-engine" }
 lensym-market = { path = "../lensym-market" }
+# GPL-2.0-or-later; this crate's own source stays MIT (see the README's licence note).
+lensym-morpho = { path = "../lensym-morpho" }
 lensym-proto = { path = "../lensym-proto" }
 lensym-protocol = { path = "../lensym-protocol" }
 ruint = "=1.21.1"

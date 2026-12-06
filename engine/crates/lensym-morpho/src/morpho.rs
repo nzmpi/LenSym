@@ -55,6 +55,9 @@ pub struct MarketParams {
     pub irm: Irm,
     /// Wad, below 1.
     pub lltv: U256,
+    /// The tokens' decimals, for the market's oracle price (see [`oracle_price`]).
+    pub loan_decimals: u8,
+    pub collateral_decimals: u8,
 }
 
 /// `Market`: the market's totals, token units and shares.
@@ -95,6 +98,9 @@ struct MarketData {
     /// The IRM's `rateAtTarget` for this market (0 for [`Irm::None`]).
     rate_at_target: I256,
     positions: BTreeMap<AccountId, Position>,
+    /// LenSym's running total of the bad debt socialised by liquidations, loan token units
+    /// (Morpho only emits it).
+    bad_debt: U256,
 }
 
 /// Isolated Morpho Blue markets, in creation order. Times are `block.timestamp` seconds;
@@ -195,11 +201,12 @@ impl MarketData {
         Ok(())
     }
 
-    /// The totals and the fee recipient's new shares if accrued to `now`, without writing.
-    fn accrued(&self, now: u64) -> Option<(Market, U256)> {
+    /// The totals, the fee recipient's new shares and `rateAtTarget` if accrued to `now`,
+    /// without writing.
+    fn accrued(&self, now: u64) -> Option<(Market, U256, I256)> {
         let (mut market, mut rate) = (self.market, self.rate_at_target);
         let fee_shares = accrue_market(&mut market, &mut rate, self.params.irm, now).ok()?;
-        Some((market, fee_shares))
+        Some((market, fee_shares, rate))
     }
 
     /// `_isHealthy` with a price (L527-539).
@@ -462,6 +469,7 @@ impl MarketData {
         }
         self.market = m;
         self.positions.insert(borrower, p);
+        self.bad_debt = math(self.bad_debt.checked_add(bad_debt_assets))?;
         Ok(Liquidated {
             seized_assets,
             repaid_assets,
@@ -523,6 +531,7 @@ impl Morpho {
             market,
             rate_at_target,
             positions: BTreeMap::new(),
+            bad_debt: U256::ZERO,
         });
         Ok(self.markets.len() - 1)
     }
@@ -551,6 +560,11 @@ impl Morpho {
         self.markets[id].rate_at_target
     }
 
+    /// The bad debt socialised by liquidations so far, loan token units.
+    pub fn bad_debt(&self, id: MarketId) -> U256 {
+        self.markets[id].bad_debt
+    }
+
     /// The stored position (not accrued).
     pub fn position(&self, id: MarketId, account: AccountId) -> Position {
         self.markets[id].position(account)
@@ -558,8 +572,8 @@ impl Morpho {
 
     /// Market `id`'s oracle price from asset prices; `UnknownReserve` for an unknown id.
     fn price(&self, id: MarketId, prices: &[U256]) -> Result<U256, Error> {
-        let m = self.markets.get(id).ok_or(Error::UnknownReserve)?;
-        oracle_price(&m.params, prices)
+        let p = &self.markets.get(id).ok_or(Error::UnknownReserve)?.params;
+        market_price(p, prices)
     }
 
     /// Runs `f` on a copy of market `id` and keeps it only if `f` succeeds.
@@ -678,6 +692,38 @@ impl Morpho {
         self.atomic(id, |m, fr| m.set_fee(now, fr, fee))
     }
 
+    /// LenSym's health factor of `account` in market `id` alone (see the `Protocol`
+    /// `health_factor`): `wDivDown(maxBorrow, borrowed)` after accrual to `now_ms`, wad;
+    /// `U256::MAX` without debt.
+    pub fn market_health_factor(
+        &self,
+        now_ms: u64,
+        account: AccountId,
+        id: MarketId,
+        prices: &[U256],
+    ) -> Result<U256, Error> {
+        let m = self.markets.get(id).ok_or(Error::UnknownReserve)?;
+        let p = m.position(account);
+        if p.borrow_shares == 0 {
+            return Ok(U256::MAX);
+        }
+        let (market, _, _) = math(m.accrued(block_timestamp(now_ms)))?;
+        let borrowed = math(to_assets_up(
+            u(p.borrow_shares),
+            u(market.total_borrow_assets),
+            u(market.total_borrow_shares),
+        ))?;
+        let max_borrow = math(w_mul_down(
+            math(mul_div_down(
+                u(p.collateral),
+                market_price(&m.params, prices)?,
+                ORACLE_PRICE_SCALE,
+            ))?,
+            m.params.lltv,
+        ))?;
+        math(w_div_down(max_borrow, borrowed))
+    }
+
     /// `accrueInterest` (L474-479).
     pub fn accrue_interest(&mut self, now: u64, id: MarketId) -> Result<(), Error> {
         self.atomic(id, |m, fr| m.accrue(now, fr))
@@ -689,16 +735,50 @@ fn block_timestamp(now_ms: u64) -> u64 {
     now_ms / 1000
 }
 
-/// The market oracle's price from base-currency asset prices.
-// shortcut: assumes the loan and collateral tokens have the same decimals; the oracle price
-// conversion (P1 item 6) replaces it.
-fn oracle_price(params: &MarketParams, prices: &[U256]) -> Result<U256, Error> {
-    math(mul_div_down(
-        prices[params.collateral_token],
-        ORACLE_PRICE_SCALE,
-        prices[params.loan_token],
+/// LenSym's oracle price for a market (Morpho's oracle is external): what `IOracle.price()`
+/// returns, the price of one collateral token unit in loan token units, scaled by
+/// [`ORACLE_PRICE_SCALE`], from the base-currency prices of whole tokens (USD, 8 decimals):
+///
+/// `collateral_price * 10^(36 + loan_decimals - collateral_decimals) / loan_price`
+///
+/// Rounding: one floor of the exact quotient, also when the exponent is negative (then
+/// `collateral_price / (loan_price * 10^-exponent)`, and 0 if that divisor overflows). The
+/// price is less than one unit (1e-36 loan unit per collateral unit) low, which values
+/// collateral down, never up. `None` (a Solidity panic) if `loan_price` is 0 or the
+/// numerator overflows `U256`.
+pub fn oracle_price(
+    collateral_price: U256,
+    loan_price: U256,
+    collateral_decimals: u8,
+    loan_decimals: u8,
+) -> Option<U256> {
+    let ten = |e: i32| U256::from(10).checked_pow(U256::from(e));
+    let exponent = 36 + i32::from(loan_decimals) - i32::from(collateral_decimals);
+    if exponent >= 0 {
+        mul_div_down(collateral_price, ten(exponent)?, loan_price)
+    } else {
+        if loan_price.is_zero() {
+            return None;
+        }
+        let divisor = ten(-exponent).and_then(|t| loan_price.checked_mul(t));
+        Some(divisor.map_or(U256::ZERO, |d| collateral_price / d))
+    }
+}
+
+/// [`oracle_price`] for market `p` from base-currency prices indexed by asset.
+fn market_price(p: &MarketParams, prices: &[U256]) -> Result<U256, Error> {
+    math(oracle_price(
+        prices[p.collateral_token],
+        prices[p.loan_token],
+        p.collateral_decimals,
+        p.loan_decimals,
     ))
 }
+
+/// Seconds per year, for rates as APRs.
+const YEAR: u64 = 365 * 24 * 60 * 60;
+/// Wad to ray.
+const WAD_TO_RAY: u64 = 1_000_000_000;
 
 impl Protocol for Morpho {
     /// `supply` of `amount` assets.
@@ -827,7 +907,6 @@ impl Protocol for Morpho {
     /// `debt_to_cover` (all of them if it covers the debt), or seizing all the collateral if
     /// those shares would seize more. Liquidation fees are part of the incentive: no protocol
     /// fee. `bad_debt` if debt was socialised.
-    // Provisional: the liquidator rule (P1 item 6) may choose amounts differently.
     fn liquidate(
         &mut self,
         now_ms: u64,
@@ -876,36 +955,19 @@ impl Protocol for Morpho {
         })
     }
 
-    /// The lowest over the markets the account borrows in of `maxBorrow / borrowed` (wad,
-    /// rounded down: below 1 exactly when `_isHealthy` is false), after accrual to `now_ms`.
+    /// Derived by LenSym (Morpho has only the boolean `_isHealthy`): the lowest, over the
+    /// markets the account borrows in, of `wDivDown(maxBorrow, borrowed)` with `_isHealthy`'s
+    /// `maxBorrow` and `borrowed` (L527-539) after accrual to `now_ms`. Wad, rounded down, so
+    /// below 1 exactly when `_isHealthy` is false in some market.
     fn health_factor(
         &self,
         now_ms: u64,
         account: AccountId,
         prices: &[U256],
     ) -> Result<U256, Error> {
-        let now = block_timestamp(now_ms);
         let mut hf = U256::MAX;
-        for m in &self.markets {
-            let p = m.position(account);
-            if p.borrow_shares == 0 {
-                continue;
-            }
-            let (market, _) = math(m.accrued(now))?;
-            let borrowed = math(to_assets_up(
-                u(p.borrow_shares),
-                u(market.total_borrow_assets),
-                u(market.total_borrow_shares),
-            ))?;
-            let max_borrow = math(w_mul_down(
-                math(mul_div_down(
-                    u(p.collateral),
-                    oracle_price(&m.params, prices)?,
-                    ORACLE_PRICE_SCALE,
-                ))?,
-                m.params.lltv,
-            ))?;
-            hf = hf.min(math(w_div_down(max_borrow, borrowed))?);
+        for market in 0..self.markets.len() {
+            hf = hf.min(self.market_health_factor(now_ms, account, market, prices)?);
         }
         Ok(hf)
     }
@@ -915,7 +977,7 @@ impl Protocol for Morpho {
     fn position(&self, now_ms: u64, account: AccountId, market: MarketId) -> protocol::Position {
         let m = &self.markets[market];
         let p = m.position(account);
-        let Some((t, fee_shares)) = m.accrued(block_timestamp(now_ms)) else {
+        let Some((t, fee_shares, _)) = m.accrued(block_timestamp(now_ms)) else {
             return protocol::Position {
                 supplied: U256::MAX,
                 collateral: u(p.collateral),
@@ -939,11 +1001,19 @@ impl Protocol for Morpho {
         }
     }
 
-    /// Totals with interest to `now_ms`. Morpho stores no rate (the rate fields are 0), writes
-    /// bad debt off at once (no deficit) and pays fees as supply shares (no treasury amounts).
+    /// Totals with interest to `now_ms`, and:
+    /// - `variable_borrow_rate`: the IRM's borrow rate at `now_ms` (its curve at the current
+    ///   utilisation and `rateAtTarget`; 0 for [`Irm::None`]), a per-second wad, as an APR ray
+    ///   (times one 365-day year and 1e9, exact);
+    /// - `liquidity_rate`: borrow rate × utilisation × (1 − fee), rounded down;
+    /// - `deficit`: the bad debt socialised so far (Morpho writes it off from the suppliers
+    ///   at once; this is LenSym's running total);
+    /// - `treasury_accrued`: the fee recipient's supply shares as assets (rounded down);
+    /// - `treasury_fees`: 0 (Morpho has no liquidation protocol fee).
     fn market_state(&self, now_ms: u64, market: MarketId) -> MarketState {
         let m = &self.markets[market];
-        let Some((t, _)) = m.accrued(block_timestamp(now_ms)) else {
+        let now = block_timestamp(now_ms);
+        let Some((t, fee_shares, rate_at_target)) = m.accrued(now) else {
             return MarketState {
                 supplied: U256::MAX,
                 debt: U256::MAX,
@@ -951,11 +1021,43 @@ impl Protocol for Morpho {
                 ..MarketState::default()
             };
         };
+        let (supply, borrow) = (u(t.total_supply_assets), u(t.total_borrow_assets));
+        let rate = match m.params.irm {
+            Irm::None => Some(U256::ZERO),
+            // `t.last_update == now`: no adaptation, the curve at the current utilisation.
+            Irm::AdaptiveCurve => borrow_rate(
+                rate_at_target,
+                t.total_supply_assets,
+                t.total_borrow_assets,
+                u128::from(now),
+                U256::from(now),
+            )
+            .map(|(r, _)| r),
+        };
+        let borrow_apr = rate
+            .and_then(|r| r.checked_mul(U256::from(YEAR * WAD_TO_RAY)))
+            .unwrap_or(U256::MAX);
+        let liquidity_rate = if supply.is_zero() {
+            U256::ZERO
+        } else {
+            mul_div_down(borrow_apr, borrow, supply)
+                .and_then(|x| mul_div_down(x, WAD - u(t.fee), WAD))
+                .unwrap_or(U256::MAX)
+        };
+        let shares = m
+            .position(self.fee_recipient)
+            .supply_shares
+            .saturating_add(fee_shares);
         MarketState {
-            supplied: u(t.total_supply_assets),
-            debt: u(t.total_borrow_assets),
-            cash: u(t.total_supply_assets).saturating_sub(u(t.total_borrow_assets)),
-            ..MarketState::default()
+            supplied: supply,
+            debt: borrow,
+            cash: supply.saturating_sub(borrow),
+            liquidity_rate,
+            variable_borrow_rate: borrow_apr,
+            deficit: m.bad_debt,
+            treasury_accrued: to_assets_down(shares, supply, u(t.total_supply_shares))
+                .unwrap_or(U256::MAX),
+            treasury_fees: U256::ZERO,
         }
     }
 
@@ -989,6 +1091,7 @@ impl Protocol for Morpho {
                 U256::from(t.last_update),
                 u(t.fee),
                 m.rate_at_target.into_raw(),
+                m.bad_debt,
             ] {
                 put(x);
             }

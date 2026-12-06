@@ -17,7 +17,7 @@ use std::thread;
 use lensym_engine::{MAX_EVENTS, PathStop, result_hash, run_path};
 use lensym_proto::v1::{MetricQuantiles, RunSummary, Scenario};
 use lensym_sim::metrics::Summary;
-use lensym_sim::{ScenarioError, World};
+use lensym_sim::{AnyWorld, ScenarioError};
 use ruint::aliases::U256;
 
 pub use sink::{DETAIL_PATHS, FileSink, PathBatch, ResultSink};
@@ -108,7 +108,7 @@ pub fn run(
     if num_paths > MAX_PATHS {
         return Err(RunError::TooManyPaths);
     }
-    World::new(scenario).map_err(RunError::Scenario)?;
+    AnyWorld::new(scenario).map_err(RunError::Scenario)?;
     let workers = match workers {
         0 => thread::available_parallelism().map_or(1, NonZeroUsize::get),
         w => w,
@@ -140,7 +140,7 @@ pub fn run(
                         tests::PANIC_PATH.load(Ordering::Relaxed),
                         "test panic"
                     );
-                    let (world, initial) = World::new(scenario).expect("validated above");
+                    let (world, initial) = AnyWorld::new(scenario).expect("validated above");
                     let msg = match run_path(
                         world,
                         initial,

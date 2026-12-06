@@ -22,6 +22,7 @@ pub mod utils_lib;
 pub use lensym_protocol::Error;
 pub use morpho::{
     Irm, Liquidated, MAX_FEE, Market, MarketParams, Morpho, ORACLE_PRICE_SCALE, Position,
+    oracle_price,
 };
 pub use ruint::aliases::U256;
 pub use signed::I256;
