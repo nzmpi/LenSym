@@ -221,7 +221,7 @@ regeneration that stops covering a case fails.
 `contracts/morpho/` is GPL-2.0-or-later (see [`../LICENSE`](../LICENSE)). `src/ScenarioEngine.sol`,
 `script/GenerateScenarios.s.sol`, `test/Scenarios.t.sol` and `market_scenarios.json` compile and run
 morpho-blue's `src/Morpho.sol`, which is GPL-2.0-or-later. Every other morpho-blue file used is MIT
-(Morpho Labs, see its `LICENSE-MIT`): `src/libraries/MathLib.sol`, `SharesMathLib.sol`, `UtilsLib.sol`,
+(Morpho Association, see its `LICENSE-MIT`): `src/libraries/MathLib.sol`, `SharesMathLib.sol`, `UtilsLib.sol`,
 `ErrorsLib.sol`, `ConstantsLib.sol`, `EventsLib.sol`, `MarketParamsLib.sol`, `SafeTransferLib.sol`,
 `src/interfaces/IMorpho.sol`, `IIrm.sol`, `IERC20.sol`, `IOracle.sol`, `IMorphoCallbacks.sol`,
 `src/periphery/adaptive-curve-irm/AdaptiveCurveIrm.sol` and its `libraries/AdaptiveCurveIrmLib.sol`,
