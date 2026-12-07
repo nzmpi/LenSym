@@ -45,3 +45,11 @@ test("a hanging check times out as an error", async () => {
   expect(res.statusCode).toBe(503);
   expect(res.json()).toMatchObject({ postgres: "error" });
 });
+
+test("Host allowlist: loopback names and api pass, others get 421", async () => {
+  // @ts-expect-error partial fakes of the real clients
+  const app = buildApp({ pg: {}, clickhouse: {}, engine: {}, engineHealth: {} }, { logger: false });
+  const status = async (host: string) => (await app.inject({ url: "/nope", headers: { host } })).statusCode;
+  for (const host of ["localhost:8080", "127.0.0.1", "[::1]:3000", "api:3000"]) expect(await status(host)).toBe(404);
+  for (const host of ["evil.example", "localhost.evil.example", "127.0.0.1.evil.example:3000"]) expect(await status(host)).toBe(421);
+});
