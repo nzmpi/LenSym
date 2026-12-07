@@ -20,6 +20,7 @@ test("pool survives Postgres dropping an idle connection", async () => {
   const [{ pid }] = (await clients.pg.query("SELECT pg_backend_pid() AS pid")).rows; // leaves the client idle in the pool
   const killer = new pg.Client({ connectionString: loadConfig(process.env).databaseUrl });
   await killer.connect();
+  expect(clients.pg.listenerCount("error")).toBe(1); // createClients' own; once() below adds a second
   const dropped = once(clients.pg, "error"); // unhandled, this event would crash the process
   await killer.query("SELECT pg_terminate_backend($1)", [pid]);
   await killer.end();
