@@ -257,6 +257,7 @@ export class Runs {
             await this.startOnEngine(id);
             // Re-read: a cancel recorded while StartRun was in flight saw "pending" and left it to us.
             run = (await this.get(id)) ?? run;
+            publish({ type: "status", data: run });
           }
           if (run.cancelRequestedAt) {
             await this.engine.cancelRun({ runId: id }, { timeoutMs: ENGINE_TIMEOUT_MS, signal }).catch((err) => {

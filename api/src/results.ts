@@ -120,7 +120,8 @@ export function resultRoutes(app: FastifyInstance, runs: Runs, ch: Clients["clic
     if (!TERMINAL.has(run.status)) return reply.code(409).send({ error: `run is ${run.status}; cancel it first` });
     // ClickHouse first: if a DELETE fails, the run row stays and the request can be retried.
     for (const t of RESULT_TABLES) {
-      await ch.command({ query: `DELETE FROM ${t} WHERE run_id = {run:String}`, query_params: { run: run.id } });
+      // The engine's limit for the same DELETE (clickhouse_sink END_TIMEOUT).
+      await ch.command({ query: `DELETE FROM ${t} WHERE run_id = {run:String}`, query_params: { run: run.id }, abort_signal: AbortSignal.timeout(300_000) });
     }
     await runs.remove(run.id);
     return reply.code(204).send();

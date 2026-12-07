@@ -304,6 +304,20 @@ test("after an API restart: a cancel while the pending run's StartRun is in flig
   await until(id, "cancelled");
 });
 
+test("after an API restart: SSE clients see a resumed pending run become queued", async () => {
+  await pool.query("UPDATE runs SET status = 'failed', error = 'test', finished_at = now() WHERE status IN ('pending', 'queued', 'running')");
+  const id = randomUUID();
+  await pool.query("INSERT INTO runs (id, scenario_id, scenario_version, seed, num_paths) VALUES ($1, 'price-crash', 1, 7, 3)", [id]);
+  let release!: () => void;
+  engine.startGate = new Promise((r) => (release = r));
+  expect(await app.runs.resume()).toBe(1);
+  const seen = await events(id, () => {
+    release();
+    engine.push(id, cancelled);
+  });
+  expect(seen.map((e) => e.data.status)).toEqual(["pending", "queued", "failed"]);
+});
+
 test("400, 404 on start", async () => {
   expect((await start({ seed: 42 })).statusCode).toBe(400);
   expect((await start({ numPaths: 1_000_001 })).statusCode).toBe(400);
