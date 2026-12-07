@@ -79,7 +79,7 @@ fn failed_call_changes_nothing() {
         Err(Error::UnknownReserve)
     );
     assert_eq!(
-        Protocol::withdraw_collateral(&mut m, 0, BOB, 1, e(1), &prices),
+        m.withdraw_collateral(0, 1, e(1), BOB, prices[1]),
         Err(Error::UnknownReserve)
     );
     assert_eq!(
@@ -104,7 +104,7 @@ fn views_accrue_like_accrual() {
     assert!(debt > e(800) && !fees.is_zero());
     let mut hashed = Vec::new();
     m.hash_state(10, &mut |x| hashed.push(x));
-    Protocol::accrue(&mut m, t).unwrap();
+    m.accrue_interest(block_timestamp(t), 0).unwrap();
     assert_eq!(Protocol::position(&m, t, BOB, 0).debt, debt);
     assert_eq!(m.market_state(t, 0), state);
     assert_eq!(Protocol::position(&m, t, FEE_RECIPIENT, 0).supplied, fees);
@@ -119,7 +119,12 @@ fn repay_and_withdraw_all() {
     let (mut m, prices) = setup();
     let t = DAY_MS;
     let debt = Protocol::position(&m, t, BOB, 0).debt;
-    assert_eq!(Protocol::repay(&mut m, t, BOB, 0, U256::MAX), Ok(debt));
+    let shares = U256::from(m.position(0, BOB).borrow_shares);
+    assert_eq!(
+        m.repay(block_timestamp(t), 0, U256::ZERO, shares, BOB)
+            .map(|r| r.0),
+        Ok(debt)
+    );
     assert_eq!(m.position(0, BOB).borrow_shares, 0);
     let supplied = Protocol::position(&m, t, ALICE, 0).supplied;
     assert!(supplied > e(1000));
@@ -128,8 +133,8 @@ fn repay_and_withdraw_all() {
         Ok(supplied)
     );
     assert_eq!(
-        Protocol::withdraw_collateral(&mut m, t, BOB, 0, U256::MAX, &prices),
-        Ok(e(1000))
+        m.withdraw_collateral(block_timestamp(t), 0, e(1000), BOB, prices[1]),
+        Ok(())
     );
     assert_eq!(m.position(0, BOB), Position::default());
 }
