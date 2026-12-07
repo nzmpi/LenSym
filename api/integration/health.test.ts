@@ -1,4 +1,5 @@
 // Needs the compose postgres and clickhouse (DATABASE_URL, LENSYM_CLICKHOUSE_*); no engine.
+import { once } from "node:events";
 import { afterAll, expect, test } from "vitest";
 import pg from "pg";
 import { buildApp } from "../src/app.ts";
@@ -19,8 +20,9 @@ test("pool survives Postgres dropping an idle connection", async () => {
   const [{ pid }] = (await clients.pg.query("SELECT pg_backend_pid() AS pid")).rows; // leaves the client idle in the pool
   const killer = new pg.Client({ connectionString: loadConfig(process.env).databaseUrl });
   await killer.connect();
+  const dropped = once(clients.pg, "error"); // unhandled, this event would crash the process
   await killer.query("SELECT pg_terminate_backend($1)", [pid]);
   await killer.end();
-  await new Promise((r) => setTimeout(r, 200)); // let the 'error' event fire; unhandled, it would crash the process
+  await dropped;
   expect((await clients.pg.query("SELECT 1 AS one")).rows).toEqual([{ one: 1 }]);
 });
