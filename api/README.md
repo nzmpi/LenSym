@@ -11,7 +11,7 @@ Back to the [main README](../README.md).
 
 ### From source
 
-- Run `docker compose up postgres clickhouse engine`, then `npm start -w api` (no build step) on `LENSYM_API_HOST:LENSYM_API_PORT` (default 127.0.0.1:3000).
+- Run `docker compose up postgres clickhouse engine`, then `npm start -w api`: it runs the API from source (no build step) on `LENSYM_API_HOST:LENSYM_API_PORT` (default 127.0.0.1:3000).
 - It reads `api/.env` if present: `cp api/.env.example api/.env` has the compose dev values.
 - It applies PostgreSQL migrations at boot and exits if they fail or a required variable is missing.
 - The engine is at `LENSYM_ENGINE_URL` (default `http://127.0.0.1:50051`).

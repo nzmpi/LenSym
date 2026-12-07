@@ -34,4 +34,4 @@ LENSYM_PRICES_CSV=/path/to/prices.csv uv run jupyter nbconvert --execute --to no
 
 - Commit notebooks with outputs cleared (`uv run jupyter nbconvert --clear-output --inplace <nb>`).
 - Money values load as exact Python ints (wad, 1e18); divide only for plots.
-- The notebook is not run in CI (it needs a Rust build and Python 3.14).
+- The notebooks are not run in CI (they need a Rust build and Python 3.14).

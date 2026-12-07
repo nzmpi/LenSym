@@ -40,10 +40,10 @@ cd LenSym
 docker compose up            # or: docker compose up --wait
 ```
 
-This starts:
+This builds (minutes the first time) and starts:
 
 - PostgreSQL 18 and ClickHouse 26.8;
-- the gRPC engine on 127.0.0.1:50051 (built on first start, which takes minutes);
+- the gRPC engine on 127.0.0.1:50051;
 - the API on 127.0.0.1:3000 (see [`api/README.md`](api/README.md));
 - the web UI.
 
@@ -130,7 +130,7 @@ Licences in this repository:
 |---|---|---|
 | `engine/crates/lensym-math` | BUSL-1.1 ([LICENSE](engine/crates/lensym-math/LICENSE)) | Ports Aave code. |
 | `engine/crates/lensym-aave` | BUSL-1.1 ([LICENSE](engine/crates/lensym-aave/LICENSE)) | Ports Aave code. |
-| `contracts/` (Foundry harness and generated parity vectors) | BUSL-1.1 ([LICENSE](contracts/LICENSE)) | Builds on the Aave code ported in `lensym-math` and `lensym-aave`. |
+| `contracts/` (Foundry harness and generated parity vectors) | BUSL-1.1 ([LICENSE](contracts/LICENSE)) | Builds on Aave code. |
 | `contracts/morpho/` (Foundry harness and parity vectors) | GPL-2.0-or-later ([LICENSE](contracts/morpho/LICENSE), [vectors README](contracts/morpho/vectors/README.md)) | For [morpho-org/morpho-blue](https://github.com/morpho-org/morpho-blue), built on its MIT libraries (Morpho Association); GPL-2.0-or-later, as later Morpho Blue work there builds on its GPL-2.0-or-later `Morpho.sol`. |
 | `engine/crates/lensym-morpho` | GPL-2.0-or-later ([LICENSE](engine/crates/lensym-morpho/LICENSE)) | Rust port of Morpho Blue: its GPL-2.0-or-later `Morpho.sol` (Morpho Labs) and MIT maths files (Morpho Association), with that notice in each header. |
 | built engine (`lensym-sim` and the crates above it) | MIT, BUSL-1.1 and GPL-2.0-or-later code combined | LenSym does not publish engine binaries. |
