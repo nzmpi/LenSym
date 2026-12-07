@@ -11,8 +11,11 @@ export type Clients = ReturnType<typeof createClients>;
 // Lazy clients: none of them connects until first used, so a dependency that is down at boot is not fatal.
 export function createClients(config: Config) {
   const transport = createGrpcTransport({ baseUrl: config.engineUrl });
+  const pool = new pg.Pool({ connectionString: config.databaseUrl, connectionTimeoutMillis: 5000 });
+  // Without a listener, Postgres dropping an idle connection (restart) is an unhandled 'error' event that kills the process.
+  pool.on("error", (err) => console.warn("postgres idle client error:", err.message));
   return {
-    pg: new pg.Pool({ connectionString: config.databaseUrl, connectionTimeoutMillis: 5000 }),
+    pg: pool,
     clickhouse: createClickHouse({
       ...config.clickhouse,
       database: "lensym",

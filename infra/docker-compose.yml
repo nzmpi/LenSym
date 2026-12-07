@@ -21,6 +21,7 @@ services:
     build:
       context: ..
       dockerfile: api/Dockerfile
+    restart: unless-stopped
     environment:
       DATABASE_URL: postgres://lensym:lensym@postgres:5432/lensym
       LENSYM_CLICKHOUSE_URL: http://clickhouse:8123

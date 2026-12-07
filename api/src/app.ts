@@ -12,9 +12,14 @@ declare module "fastify" {
 }
 
 const CHECK_TIMEOUT_MS = 3000;
+// Host allowlist against DNS rebinding; "api" is the compose service name nginx proxies to.
+const ALLOWED_HOSTS = /^(localhost|127\.0\.0\.1|\[::1\]|api)(:\d+)?$/;
 
 export function buildApp(clients: Pick<Clients, "pg" | "clickhouse" | "engine" | "engineHealth">, opts = { logger: true }) {
   const app = Fastify(opts);
+  app.addHook("onRequest", async (req, reply) => {
+    if (!ALLOWED_HOSTS.test(req.headers.host ?? "")) return reply.code(421).send({ error: "misdirected request" });
+  });
 
   // A dependency check: "ok", or "error" (logged) if it throws or takes longer than CHECK_TIMEOUT_MS.
   const check = async (name: string, fn: () => Promise<unknown>) => {

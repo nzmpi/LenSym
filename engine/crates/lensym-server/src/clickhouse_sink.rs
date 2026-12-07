@@ -29,7 +29,7 @@ pub const BATCH_ROWS: usize = 250_000;
 /// Bounds on each ClickHouse call, so a silent server fails the run instead of
 /// hanging it (cancel is only checked between paths).
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
-pub const SEND_TIMEOUT: Duration = Duration::from_secs(60);
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(300);
 pub const END_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Connection settings, from `LENSYM_CLICKHOUSE_URL`, `LENSYM_CLICKHOUSE_USER` and
