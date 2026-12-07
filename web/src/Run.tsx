@@ -93,8 +93,6 @@ export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHe
     return () => clearInterval(t);
   }, [active]);
 
-  // The API sends no status event for pending -> running; progress events mean the engine is running it.
-  const shown = run && (run.status === "pending" && progress ? "running" : run.status);
   const short = id.slice(0, 8);
   const head = (
     <>
@@ -117,7 +115,7 @@ export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHe
         <h1 ref={heading} tabIndex={-1}>
           Run <span className="mono run-id">{short}</span>
         </h1>
-        {shown && <Badge status={shown} />}
+        {run && <Badge status={run.status} />}
       </div>
     </>
   );
@@ -146,7 +144,7 @@ export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHe
       </>
     );
 
-  const st = shown!;
+  const st = run.status;
   const total = progress?.pathsTotal ?? run.numPaths;
   const done = st === "completed" ? total : (progress?.pathsCompleted ?? 0);
   const pct = Math.floor((done / total) * 100);
@@ -275,7 +273,7 @@ export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHe
               </div>
             )}
             <div className="row-between hint-row">
-              <span>{st === "pending" ? "Queued" : elapsed !== undefined ? `Elapsed ${clock(elapsed)}` : ""}</span>
+              <span>{elapsed !== undefined ? `Elapsed ${clock(elapsed)}` : ""}</span>
               <span aria-live="polite">{liveText}</span>
             </div>
           </div>
