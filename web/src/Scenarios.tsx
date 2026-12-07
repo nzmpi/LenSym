@@ -183,6 +183,7 @@ function Editor(props: {
   const result = data ? applyEdits(data.spec, fields, edits) : undefined;
   const errors = result && "errors" in result ? result.errors : {};
   const hasErrors = Object.keys(errors).length > 0;
+  const shown = Object.keys(errors).some((k) => touched[k]); // errors the user can see
   const latest = Math.max(props.latest ?? 0, data?.version ?? 0);
   const next = latest + 1;
 
@@ -262,7 +263,7 @@ function Editor(props: {
 
   const status = msg
     ? msg.text
-    : hasErrors
+    : shown
       ? "Fix the highlighted fields to save."
       : changed.length
         ? `${changed.length} unsaved change${changed.length > 1 ? "s" : ""}`
@@ -333,19 +334,20 @@ function Editor(props: {
                       value={edits[f.key] ?? display(data.spec, f)}
                       onChange={(e) => {
                         setEdits({ ...edits, [f.key]: e.target.value });
-                        setTouched({ ...touched, [f.key]: true });
                         setMsg(undefined);
                       }}
                       onBlur={() => setTouched({ ...touched, [f.key]: true })}
                       aria-invalid={error ? true : undefined}
                       aria-describedby={error ? id + "-e" : undefined}
                     />
-                    {error && (
-                      <span className="err" id={id + "-e"}>
-                        <ErrIcon />
-                        {error}
-                      </span>
-                    )}
+                    <span aria-live="polite">
+                      {error && (
+                        <span className="err" id={id + "-e"}>
+                          <ErrIcon />
+                          {error}
+                        </span>
+                      )}
+                    </span>
                   </div>
                 );
               })}
