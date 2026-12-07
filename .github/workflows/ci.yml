@@ -111,3 +111,22 @@ jobs:
           # Add the "buf skip breaking" label for an intentional break.
           pr_comment: false
           push: false
+
+  # compose.yaml includes infra/docker-compose.yml; catches a broken quick start.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose build web api engine
+
+  notebooks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.14"
+      - working-directory: notebooks
+        run: |
+          uv sync --locked
+          uv run pytest
