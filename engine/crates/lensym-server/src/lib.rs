@@ -55,7 +55,7 @@ pub fn open_clickhouse_sink(config: ClickHouseConfig) -> SinkFactory<ClickHouseS
 
 #[derive(Clone, Default)]
 struct State {
-    started: bool,
+    /// `progress.started`: the run holds the run slot (false while queued).
     progress: RunProgress,
     terminal: Option<Update>,
 }
@@ -145,7 +145,7 @@ impl<S: ResultSink + Send + 'static> Inner<S> {
     /// Sets the terminal update once (if `only_queued`, only for a run not started yet).
     fn end(&self, run: &Run, update: Update, only_queued: bool) {
         let set = run.state.send_if_modified(|s| {
-            if s.terminal.is_some() || (only_queued && s.started) {
+            if s.terminal.is_some() || (only_queued && s.progress.started) {
                 return false;
             }
             s.terminal = Some(update);
@@ -170,8 +170,8 @@ impl<S: ResultSink + Send + 'static> Inner<S> {
     async fn execute(self: Arc<Self>, run: Arc<Run>) {
         let _permit = self.slot.acquire().await.expect("semaphore never closed");
         let start = run.state.send_if_modified(|s| {
-            s.started = s.terminal.is_none();
-            s.started
+            s.progress.started = s.terminal.is_none();
+            s.progress.started
         });
         if !start {
             return; // cancelled while queued
@@ -315,6 +315,7 @@ impl<S: ResultSink + Send + 'static> EngineService for Engine<S> {
                 progress: RunProgress {
                     paths_completed: 0,
                     paths_total: req.num_paths,
+                    started: false,
                 },
                 ..State::default()
             };

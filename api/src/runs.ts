@@ -14,8 +14,9 @@ const ENGINE_TIMEOUT_MS = 10_000;
 const RETRY_MIN_MS = 500;
 const RETRY_MAX_MS = 30_000;
 const HEARTBEAT_MS = 15_000;
-const TERMINAL = new Set(["completed", "failed", "cancelled"]);
-const STATUSES = new Set(["pending", "running", ...TERMINAL]);
+export const TERMINAL = new Set(["completed", "failed", "cancelled"]);
+// pending: StartRun not yet accepted; queued: accepted, waiting for the engine (it runs one at a time); running: started.
+const STATUSES = new Set(["pending", "queued", "running", ...TERMINAL]);
 
 const COLS = `id, scenario_id AS "scenarioId", scenario_version AS "scenarioVersion", seed::text AS seed,
   num_paths AS "numPaths", status, engine_version AS "engineVersion", git_sha AS "gitSha",
@@ -93,6 +94,20 @@ export class Runs {
     return { runs, nextBefore: rows.length > o.limit ? runs[runs.length - 1].id : null };
   }
 
+  // Marks a queued run running once the engine has started it; the updated run, or undefined if it was not queued.
+  private async markStarted(id: string) {
+    const { rows } = await this.pool.query<Run>(
+      `UPDATE runs SET status = 'running', started_at = now() WHERE id = $1 AND status = 'queued' RETURNING ${COLS}`,
+      [id],
+    );
+    return rows[0];
+  }
+
+  // Deletes a finished run's row (its ClickHouse rows are deleted first, by DELETE /runs/:id).
+  async remove(id: string) {
+    await this.pool.query("DELETE FROM runs WHERE id = $1 AND status IN ('completed', 'failed', 'cancelled')", [id]);
+  }
+
   // Inserts a pending run and starts it on the engine. Fails fast: an engine error marks the run failed.
   async start(input: ReturnType<typeof parseStart>) {
     const { rows } = await this.pool.query(
@@ -129,7 +144,7 @@ export class Runs {
   async cancel(id: string) {
     const { rows } = await this.pool.query(
       `UPDATE runs SET cancel_requested_at = coalesce(cancel_requested_at, now())
-       WHERE id = $1 AND status IN ('pending', 'running') RETURNING status`,
+       WHERE id = $1 AND status IN ('pending', 'queued', 'running') RETURNING status`,
       [id],
     );
     if (!rows[0]) return (await this.get(id)) ? "terminal" : "not found";
@@ -146,7 +161,7 @@ export class Runs {
 
   // After an API restart: follow every non-terminal run (pending ones are started again; StartRun is idempotent).
   async resume() {
-    const { rows } = await this.pool.query<{ id: string }>("SELECT id FROM runs WHERE status IN ('pending', 'running') ORDER BY created_at");
+    const { rows } = await this.pool.query<{ id: string }>("SELECT id FROM runs WHERE status IN ('pending', 'queued', 'running') ORDER BY created_at");
     for (const { id } of rows) this.follow(id);
     return rows.length;
   }
@@ -176,7 +191,7 @@ export class Runs {
       { timeoutMs: ENGINE_TIMEOUT_MS, signal: this.abort.signal },
     );
     await this.pool.query(
-      `UPDATE runs SET status = 'running', started_at = now(), engine_version = $2, git_sha = $3, scenario_hash = $4
+      `UPDATE runs SET status = 'queued', engine_version = $2, git_sha = $3, scenario_hash = $4
        WHERE id = $1 AND status = 'pending'`,
       [id, res.engineVersion, res.gitSha, res.scenarioHash],
     );
@@ -185,7 +200,7 @@ export class Runs {
   private async fail(id: string, error: string) {
     const { rows } = await this.pool.query<Run>(
       `UPDATE runs SET status = 'failed', error = $2, finished_at = now()
-       WHERE id = $1 AND status IN ('pending', 'running') RETURNING ${COLS}`,
+       WHERE id = $1 AND status IN ('pending', 'queued', 'running') RETURNING ${COLS}`,
       [id, error],
     );
     return rows[0] ?? (await this.get(id));
@@ -196,9 +211,11 @@ export class Runs {
     let rows: Run[];
     if (update.case === "summary") {
       const s = update.value;
+      // A replayed stream can bring the summary without the started progress; started_at is then approximate.
       ({ rows } = await this.pool.query<Run>(
-        `UPDATE runs SET status = 'completed', finished_at = now(), result_hash = $2, rows_written = $3, metrics = $4
-         WHERE id = $1 AND status = 'running' RETURNING ${COLS}`,
+        `UPDATE runs SET status = 'completed', started_at = coalesce(started_at, now()), finished_at = now(),
+           result_hash = $2, rows_written = $3, metrics = $4
+         WHERE id = $1 AND status IN ('queued', 'running') RETURNING ${COLS}`,
         [id, s.resultHash, s.rowsWritten.toString(), JSON.stringify(s.metrics.map((m) => toJson(MetricQuantilesSchema, m, { alwaysEmitImplicit: true })))],
       ));
     } else if (update.case === "failure") {
@@ -209,7 +226,7 @@ export class Runs {
         `UPDATE runs SET finished_at = now(),
            status = CASE WHEN cancel_requested_at IS NULL THEN 'failed' ELSE 'cancelled' END,
            error = CASE WHEN cancel_requested_at IS NULL THEN 'cancelled by engine shutdown' END
-         WHERE id = $1 AND status = 'running' RETURNING ${COLS}`,
+         WHERE id = $1 AND status IN ('queued', 'running') RETURNING ${COLS}`,
         [id],
       ));
     }
@@ -250,6 +267,11 @@ export class Runs {
             delay = RETRY_MIN_MS;
             const u = msg.update;
             if (u.case === "progress") {
+              if (u.value.started && run.status === "queued") {
+                run = { ...run, status: "running" };
+                const started = await this.markStarted(id);
+                if (started) publish({ type: "status", data: started });
+              }
               f.progress = { type: "progress", data: { pathsCompleted: u.value.pathsCompleted, pathsTotal: u.value.pathsTotal } };
               publish(f.progress);
             } else if (u.case) {
@@ -285,7 +307,7 @@ export function runRoutes(app: FastifyInstance, runs: Runs) {
   const notFound = { error: "run not found" };
 
   // Body: { scenarioId, scenarioVersion? (default latest), seed: "<uint64 as decimal string>", numPaths }.
-  // 201 with the running run; 400 bad input or scenario (run marked failed); 404 unknown scenario; 503 engine down.
+  // 201 with the queued run (running once the engine starts it); 400 bad input or scenario (run marked failed); 404 unknown scenario; 503 engine down.
   app.post<{ Body: unknown }>("/runs", async (req, reply) => {
     let input;
     try {
@@ -326,8 +348,8 @@ export function runRoutes(app: FastifyInstance, runs: Runs) {
     return reply.code(202).send(await runs.get(req.params.id));
   });
 
-  // SSE. First a `status` event with the run, then `progress` events, then a final `status` event with the
-  // terminal run, and the stream closes. A client should stop reconnecting after a terminal status.
+  // SSE. First a `status` event with the run, then `progress` events (a `status` event when a queued run starts
+  // running), then a final `status` event with the terminal run, and the stream closes. A client should stop reconnecting after a terminal status.
   app.get<{ Params: { id: string } }>("/runs/:id/events", async (req, reply) => {
     const run = await runs.get(req.params.id);
     if (!run) return reply.code(404).send(notFound);

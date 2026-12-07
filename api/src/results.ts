@@ -2,7 +2,7 @@ import { fromBinary, toJson } from "@bufbuild/protobuf";
 import { EventSchema } from "@lensym/proto/event";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Clients } from "./clients.ts";
-import type { Runs } from "./runs.ts";
+import { TERMINAL, type Runs } from "./runs.ts";
 
 export const MAX_EVENTS = 1000;
 // The engine stores events, timeseries and liquidations only for paths below this (lensym_runner::DETAIL_PATHS).
@@ -25,7 +25,10 @@ export function parseKinds(s: unknown) {
   return nums.every((n) => n !== undefined) ? (nums as number[]) : undefined;
 }
 
-// Read-only results of completed runs. Metrics come from Postgres; the rest from ClickHouse.
+// The engine sink's tables; the same DELETEs as its partial-row cleanup (ClickHouseSink::discard).
+const RESULT_TABLES = ["events", "path_timeseries", "liquidations", "path_summary"];
+
+// Results of completed runs (metrics from Postgres, the rest from ClickHouse), and deleting a finished run.
 export function resultRoutes(app: FastifyInstance, runs: Runs, ch: Clients["clickhouse"]) {
   // 404 unknown run (or path outside the run, or without stored detail), 409 run not completed, 400 bad input; undefined when the reply was sent.
   const gate = async (reply: FastifyReply, id: string, rawPath?: string) => {
@@ -109,4 +112,17 @@ export function resultRoutes(app: FastifyInstance, runs: Runs, ch: Clients["clic
       return { events, nextAfterSeq: events.length === limit ? events[events.length - 1].seq : null };
     },
   );
+
+  // Deletes a finished run: its ClickHouse rows, then its Postgres row. 204; 404 unknown run; 409 run not finished.
+  app.delete<{ Params: { id: string } }>("/runs/:id", async (req, reply) => {
+    const run = await runs.get(req.params.id);
+    if (!run) return reply.code(404).send({ error: "run not found" });
+    if (!TERMINAL.has(run.status)) return reply.code(409).send({ error: `run is ${run.status}; cancel it first` });
+    // ClickHouse first: if a DELETE fails, the run row stays and the request can be retried.
+    for (const t of RESULT_TABLES) {
+      await ch.command({ query: `DELETE FROM ${t} WHERE run_id = {run:String}`, query_params: { run: run.id } });
+    }
+    await runs.remove(run.id);
+    return reply.code(204).send();
+  });
 }

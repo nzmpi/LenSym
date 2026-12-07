@@ -205,3 +205,38 @@ test("run_id is a bound parameter", async () => {
   // Not a run: rejected by Postgres lookup before ClickHouse, and a quote in the id never reaches SQL text.
   expect((await get(`/runs/${encodeURIComponent("x' OR 1=1 --")}/paths/0/events`)).statusCode).toBe(404);
 });
+
+test("DELETE /runs/:id: 204 removes the run and its ClickHouse rows; 404 unknown; 409 not finished", async () => {
+  const gone = randomUUID();
+  await pool.query(
+    `INSERT INTO runs (id, scenario_id, scenario_version, seed, num_paths, status, started_at, engine_version, git_sha, scenario_hash,
+       finished_at, error)
+     VALUES ($1, 'price-crash', 1, 1, 2, 'failed', now(), 'v', 'g', $2, now(), 'x')`,
+    [gone, "a".repeat(64)],
+  );
+  // Copies of `done`'s rows under the new run id, plus a path_summary row.
+  for (const t of ["events", "path_timeseries", "liquidations"]) {
+    await ch.command({ query: `INSERT INTO ${t} SELECT * REPLACE ({gone:String} AS run_id) FROM (SELECT * FROM ${t} WHERE run_id = {done:String})`, query_params: { gone, done } });
+  }
+  await ch.command({ query: "INSERT INTO path_summary (run_id, path) VALUES ({gone:String}, 0)", query_params: { gone } });
+  const count = async (run: string) => {
+    let n = 0;
+    for (const t of ["events", "path_timeseries", "liquidations", "path_summary"]) {
+      const rs = await ch.query({ query: `SELECT count() AS n FROM ${t} WHERE run_id = {run:String}`, query_params: { run }, format: "JSONEachRow" });
+      n += Number((await rs.json<{ n: string }>())[0].n);
+    }
+    return n;
+  };
+  const before = await count(done);
+  expect(await count(gone)).toBe(before + 1);
+
+  const del = (id: string) => app.inject({ method: "DELETE", url: `/runs/${encodeURIComponent(id)}` });
+  expect((await del(running)).statusCode).toBe(409);
+  expect((await get(`/runs/${running}`)).statusCode).toBe(200);
+  expect((await del(gone)).statusCode).toBe(204);
+  expect(await count(gone)).toBe(0);
+  expect(await count(done)).toBe(before); // other runs' rows stay
+  expect((await get(`/runs/${gone}`)).statusCode).toBe(404);
+  expect((await del(gone)).statusCode).toBe(404);
+  expect((await del("x' OR 1=1 --")).statusCode).toBe(404);
+});

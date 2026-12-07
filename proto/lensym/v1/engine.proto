@@ -8,8 +8,9 @@ import "lensym/v1/scenario.proto";
 // scenarios and writes bulk results to its result sink.
 //
 // StartRun is unary and progress is a separate stream so the API can record the
-// run as started as soon as it is accepted, and re-attach to a running run after
-// an API restart or a dropped connection.
+// run as accepted as soon as StartRun returns (RunProgress.started says when it
+// starts executing), and re-attach to a run after an API restart or a dropped
+// connection.
 service EngineService {
   // Validates the request and starts the run in the background. Idempotent: a repeat
   // call with the same run_id and an identical request returns the original response
@@ -67,6 +68,9 @@ message StreamProgressResponse {
 message RunProgress {
   uint32 paths_completed = 1;
   uint32 paths_total = 2;
+  // False while the run waits in the queue (the engine executes one run at a time,
+  // in StartRun order); true once it has started executing.
+  bool started = 3;
 }
 
 message RunSummary {

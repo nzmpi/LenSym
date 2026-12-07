@@ -68,7 +68,10 @@ class FakeEngine {
   };
 }
 
-const progress = (n: number, total: number): Update => ({ case: "progress", value: { pathsCompleted: n, pathsTotal: total } as never });
+const progress = (n: number, total: number, started = true): Update => ({
+  case: "progress",
+  value: { pathsCompleted: n, pathsTotal: total, started } as never,
+});
 const summary = (): Update => ({
   case: "summary",
   value: {
@@ -150,7 +153,7 @@ test("start, stream progress over SSE, complete on the summary", async () => {
   const res = await start({ seed: "18446744073709551615" });
   expect(res.statusCode).toBe(201);
   const run = res.json();
-  expect(run).toMatchObject({ status: "running", scenarioVersion: 1, seed: "18446744073709551615", engineVersion: "0.1.0", gitSha: "abc123" });
+  expect(run).toMatchObject({ status: "queued", scenarioVersion: 1, seed: "18446744073709551615", engineVersion: "0.1.0", gitSha: "abc123", startedAt: null });
   expect(engine.started).toMatchObject([{ runId: run.id, masterSeed: 2n ** 64n - 1n, numPaths: 2 }]);
 
   const seen = await events(run.id, () => {
@@ -158,13 +161,33 @@ test("start, stream progress over SSE, complete on the summary", async () => {
     engine.push(run.id, progress(2, 2));
     engine.push(run.id, summary());
   });
-  expect(seen.map((e) => e.event)).toEqual(["status", "progress", "progress", "status"]);
-  expect(seen[1].data).toEqual({ pathsCompleted: 1, pathsTotal: 2 });
+  expect(seen.map((e) => e.event)).toEqual(["status", "status", "progress", "progress", "status"]);
+  expect(seen.slice(0, 2).map((e) => e.data.status)).toEqual(["queued", "running"]);
+  expect(seen[2].data).toEqual({ pathsCompleted: 1, pathsTotal: 2 });
   expect(seen.at(-1)!.data).toMatchObject({ status: "completed", resultHash: "b".repeat(64), rowsWritten: String(2n ** 53n + 1n) });
   expect((await get(run.id)).metrics).toEqual([{ name: "deficit_usd", min: "0", p50: "1", p90: "2", p95: "3", p99: "4", max: "5" }]);
 
   // A terminal run: one status event, then the stream closes.
   expect((await events(run.id)).map((e) => e.data.status)).toEqual(["completed"]);
+});
+
+test("a run stays queued, with no start time, until the engine starts it", async () => {
+  const { id } = (await start()).json();
+  engine.push(id, progress(0, 2, false));
+  await new Promise((r) => setTimeout(r, 100));
+  expect(await get(id)).toMatchObject({ status: "queued", startedAt: null });
+  engine.push(id, progress(0, 2));
+  await until(id, "running");
+  expect((await get(id)).startedAt).not.toBeNull();
+  // A queued run is cancelled on the engine, which ends it before it starts.
+  const { id: queued } = (await start()).json();
+  expect((await cancel(queued)).statusCode).toBe(202);
+  expect(engine.cancelled).toEqual([queued]);
+  engine.push(queued, cancelled);
+  await until(queued, "cancelled");
+  expect((await get(queued)).startedAt).toBeNull();
+  engine.push(id, summary());
+  await until(id, "completed");
 });
 
 test("a late SSE client gets the latest progress after the status", async () => {
@@ -235,21 +258,31 @@ test("the engine forgot the run: failed", async () => {
   expect((await get(id)).error).toMatch(/engine lost the run/);
 });
 
-test("after an API restart: running runs are followed, pending ones started again, then cancelled if asked", async () => {
+test("after an API restart: queued and running runs are followed, pending ones started again, then cancelled if asked", async () => {
+  const { id: queued } = (await start()).json();
   const { id: running } = (await start()).json();
+  engine.push(running, progress(0, 2));
+  await until(running, "running");
   await app.close(); // the "crash": no terminal write happens
   const pending = randomUUID();
   await pool.query(
     "INSERT INTO runs (id, scenario_id, scenario_version, seed, num_paths, cancel_requested_at) VALUES ($1, 'price-crash', 1, 7, 3, now())",
     [pending],
   );
-  // Runs that earlier tests left running belong to no test; end them so they are not resumed.
-  await pool.query("UPDATE runs SET status = 'failed', error = 'test', finished_at = now() WHERE status = 'running' AND id <> $1", [running]);
+  // Runs that earlier tests left active belong to no test; end them so they are not resumed.
+  await pool.query(
+    "UPDATE runs SET status = 'failed', error = 'test', finished_at = now() WHERE status IN ('queued', 'running') AND id NOT IN ($1, $2)",
+    [queued, running],
+  );
   await newApp();
-  expect(await app.runs.resume()).toBe(2);
+  expect(await app.runs.resume()).toBe(3);
   engine.push(running, summary());
   await until(running, "completed");
-  await until(pending, "running");
+  engine.push(queued, progress(0, 2));
+  await until(queued, "running");
+  engine.push(queued, summary());
+  await until(queued, "completed");
+  await until(pending, "queued");
   expect(engine.started).toMatchObject([{ runId: pending, masterSeed: 7n, numPaths: 3 }]);
   await vi.waitFor(() => expect(engine.cancelled).toEqual([pending]));
   engine.push(pending, cancelled);
@@ -257,7 +290,7 @@ test("after an API restart: running runs are followed, pending ones started agai
 });
 
 test("after an API restart: a cancel while the pending run's StartRun is in flight reaches the engine", async () => {
-  await pool.query("UPDATE runs SET status = 'failed', error = 'test', finished_at = now() WHERE status IN ('pending', 'running')");
+  await pool.query("UPDATE runs SET status = 'failed', error = 'test', finished_at = now() WHERE status IN ('pending', 'queued', 'running')");
   const id = randomUUID();
   await pool.query("INSERT INTO runs (id, scenario_id, scenario_version, seed, num_paths) VALUES ($1, 'price-crash', 1, 7, 3)", [id]);
   let release!: () => void;

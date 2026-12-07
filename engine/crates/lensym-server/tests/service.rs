@@ -116,7 +116,8 @@ async fn run_completes_and_replays() {
             *p,
             RunProgress {
                 paths_completed: 3,
-                paths_total: 3
+                paths_total: 3,
+                started: true,
             }
         );
     }
@@ -238,12 +239,32 @@ async fn cancel_running_and_queued_runs() {
     // Wait until "long" has written a path: it is running and holds the run slot.
     loop {
         match s.message().await.unwrap().unwrap().update.unwrap() {
-            Update::Progress(p) if p.paths_completed > 0 => break,
+            Update::Progress(p) if p.paths_completed > 0 => {
+                assert!(p.started);
+                break;
+            }
             Update::Progress(_) => {}
             u => panic!("{u:?}"),
         }
     }
     c.start_run(req("queued", 1)).await.unwrap();
+    let mut q = c
+        .stream_progress(StreamProgressRequest {
+            run_id: "queued".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let first = q.message().await.unwrap().unwrap().update.unwrap();
+    assert_eq!(
+        first,
+        Update::Progress(RunProgress {
+            paths_completed: 0,
+            paths_total: 1,
+            started: false,
+        }),
+        "a queued run reports started: false"
+    );
     cancel(&mut c, "queued").await;
     let updates = stream(&mut c, "queued").await.unwrap();
     assert_eq!(terminal(&updates), &Update::Cancelled(Default::default()));
