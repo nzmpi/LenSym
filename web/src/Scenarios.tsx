@@ -333,6 +333,7 @@ function Editor(props: {
                       value={edits[f.key] ?? display(data.spec, f)}
                       onChange={(e) => {
                         setEdits({ ...edits, [f.key]: e.target.value });
+                        setTouched({ ...touched, [f.key]: true });
                         setMsg(undefined);
                       }}
                       onBlur={() => setTouched({ ...touched, [f.key]: true })}
