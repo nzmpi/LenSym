@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { clock, eta, parsePaths, randomSeed, seedOk } from "./run.ts";
+import { QUEUED_NOTE, clock, eta, isActive, parsePaths, randomSeed, seedOk } from "./run.ts";
 
 test("seed is a uint64 decimal string", () => {
   expect(seedOk("0")).toBe(true);
@@ -23,4 +23,10 @@ test("clock and eta", () => {
   expect(eta(100, 100, 5000)).toBeUndefined();
   expect(eta(50, 100, 10_000)).toBe("About 10 s left");
   expect(eta(10, 100, 60_000)).toBe("About 9 min left");
+});
+
+test("a queued run is active and says why it waits", () => {
+  for (const s of ["pending", "queued", "running"]) expect(isActive(s)).toBe(true);
+  for (const s of ["completed", "failed", "cancelled"]) expect(isActive(s)).toBe(false);
+  expect(QUEUED_NOTE).toBe("Queued behind another run");
 });

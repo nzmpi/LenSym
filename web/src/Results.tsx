@@ -16,7 +16,7 @@ import {
 import { ApiError, api, type EventKind, type Liquidation, type Run, type Snapshot } from "./api.ts";
 import { Link } from "./App.tsx";
 import { navigate } from "./router.ts";
-import { fmt } from "./run.ts";
+import { fmt, isActive } from "./run.ts";
 import { Badge, WarnIcon } from "./Run.tsx";
 import {
   DETAIL_PATHS,
@@ -179,7 +179,7 @@ export function ResultsPage({
       </>
     );
   if (r.status !== "completed") {
-    const active = r.status === "pending" || r.status === "running";
+    const active = isActive(r.status);
     return (
       <>
         {head}

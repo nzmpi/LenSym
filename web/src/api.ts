@@ -37,7 +37,7 @@ export type Health = { postgres: "ok" | "error"; clickhouse: "ok" | "error"; eng
 export type ScenarioSummary = { name: string; latestVersion: number; createdAt: string };
 // `spec` is ProtoJSON of lensym.v1.Scenario (proto/lensym/v1/scenario.proto).
 export type ScenarioVersion = { name: string; version: number; spec: Record<string, unknown>; createdAt: string };
-export type RunStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
+export type RunStatus = "pending" | "queued" | "running" | "completed" | "failed" | "cancelled";
 export type MetricQuantiles = { name: string; min: string; p50: string; p90: string; p95: string; p99: string; max: string };
 export type Run = {
   id: string;

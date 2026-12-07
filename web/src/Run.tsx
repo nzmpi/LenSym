@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { ApiError, api, followRun, type Progress, type Run, type RunStatus } from "./api.ts";
 import { Link } from "./App.tsx";
 import { navigate } from "./router.ts";
-import { clock, eta, fmt } from "./run.ts";
+import { QUEUED_NOTE, clock, eta, fmt } from "./run.ts";
 import { ErrorCard, when } from "./Scenarios.tsx";
 
 export const TERMINAL: RunStatus[] = ["completed", "failed", "cancelled"];
 
 const BADGE: Record<RunStatus, [label: string, bg: string, fg: string, icon: string]> = {
   pending: ["Pending", "#FFF4DB", "#7A4F00", "M12 6v6l4 2M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"],
+  queued: ["Queued", "#FFF4DB", "#7A4F00", "M12 6v6l4 2M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"],
   running: ["Running", "#EAF1FD", "#174EAD", "M7 4v16l13-8z"],
   completed: ["Completed", "#E7F5EA", "#0B6B1F", "M5 12l5 5L20 7"],
   failed: ["Failed", "#FEF3F2", "#B42318", "M15 9l-6 6M9 9l6 6"],
@@ -92,8 +93,6 @@ export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHe
     return () => clearInterval(t);
   }, [active]);
 
-  // The API sends no status event for pending -> running; progress events mean the engine is running it.
-  const shown = run && (run.status === "pending" && progress ? "running" : run.status);
   const short = id.slice(0, 8);
   const head = (
     <>
@@ -116,7 +115,7 @@ export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHe
         <h1 ref={heading} tabIndex={-1}>
           Run <span className="mono run-id">{short}</span>
         </h1>
-        {shown && <Badge status={shown} />}
+        {run && <Badge status={run.status} />}
       </div>
     </>
   );
@@ -145,15 +144,18 @@ export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHe
       </>
     );
 
-  const st = shown!;
+  const st = run.status;
   const total = progress?.pathsTotal ?? run.numPaths;
   const done = st === "completed" ? total : (progress?.pathsCompleted ?? 0);
   const pct = Math.floor((done / total) * 100);
   const start = run.startedAt ? Date.parse(run.startedAt) : undefined;
   const elapsed = start === undefined ? undefined : (run.finishedAt ? Date.parse(run.finishedAt) : now) - start;
-  const progText = st === "pending" ? "Waiting for the engine…" : `${fmt(done)} of ${fmt(total)} (${pct}%)`;
+  const waiting = st === "pending" || st === "queued";
+  const progText = waiting ? "Waiting for the engine…" : `${fmt(done)} of ${fmt(total)} (${pct}%)`;
   const liveText =
-    st === "completed"
+    st === "queued"
+      ? QUEUED_NOTE
+      : st === "completed"
       ? "Run completed"
       : st === "cancelled"
         ? `Stopped at ${fmt(done)} paths`
@@ -253,8 +255,8 @@ export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHe
               </h2>
               <span className="mono">{progText}</span>
             </div>
-            {st === "pending" ? (
-              <div className="bar" role="progressbar" aria-labelledby="prog-h" aria-valuetext="Waiting for the engine to start">
+            {waiting ? (
+              <div className="bar" role="progressbar" aria-labelledby="prog-h" aria-valuetext={st === "queued" ? QUEUED_NOTE : "Waiting for the engine to start"}>
                 <div className="ind" />
               </div>
             ) : (
@@ -271,7 +273,7 @@ export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHe
               </div>
             )}
             <div className="row-between hint-row">
-              <span>{st === "pending" ? "Queued" : elapsed !== undefined ? `Elapsed ${clock(elapsed)}` : ""}</span>
+              <span>{elapsed !== undefined ? `Elapsed ${clock(elapsed)}` : ""}</span>
               <span aria-live="polite">{liveText}</span>
             </div>
           </div>

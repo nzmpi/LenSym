@@ -14,6 +14,10 @@ export function randomSeed() {
   return a[0].toString();
 }
 
+// Not finished: Results waits for these, the run page follows them live.
+export const isActive = (s: string) => s === "pending" || s === "queued" || s === "running";
+export const QUEUED_NOTE = "Queued behind another run";
+
 export const fmt = (n: number) => n.toLocaleString("en-US");
 
 // "0:07", "12:34", "1:02:03".
