@@ -94,6 +94,8 @@ legend { padding: 0; font-weight: 700; font-size: 15px; margin-bottom: 12px; }
 .fixed { border-top: 1px solid var(--line); padding-top: 16px; }
 .fixed summary { cursor: pointer; font-weight: 600; min-height: 32px; }
 .ro { color: var(--ink-2); font-size: 13px; margin: 8px 0 0; padding-left: 18px; }
+/* Keep a focused field clear of the sticky save bar (69px desktop, ~100px when it wraps at 375px). */
+html { scroll-padding-bottom: 120px; }
 .savebar { position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); margin: 0 -20px; padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; border-radius: 0 0 10px 10px; }
 .save-msg { font-size: 13px; color: #374151; flex: 1 1 200px; }
 
