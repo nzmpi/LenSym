@@ -55,15 +55,6 @@ pub trait Protocol {
         prices: &[U256],
     ) -> Result<(), Error>;
 
-    /// Repays at most the current debt (`U256::MAX` repays all). Returns the amount repaid.
-    fn repay(
-        &mut self,
-        now_ms: u64,
-        account: AccountId,
-        market: MarketId,
-        amount: U256,
-    ) -> Result<U256, Error>;
-
     /// Deposits the market's collateral asset as collateral (for Aave, the same as `supply`).
     fn supply_collateral(
         &mut self,
@@ -72,20 +63,6 @@ pub trait Protocol {
         market: MarketId,
         amount: U256,
     ) -> Result<(), Error>;
-
-    /// `amount == U256::MAX` withdraws all the collateral (for Aave, the same as `withdraw`).
-    /// Returns the amount withdrawn.
-    fn withdraw_collateral(
-        &mut self,
-        now_ms: u64,
-        account: AccountId,
-        market: MarketId,
-        amount: U256,
-        prices: &[U256],
-    ) -> Result<U256, Error>;
-
-    /// Accrues interest on every market up to `now_ms` and refreshes the rates.
-    fn accrue(&mut self, now_ms: u64) -> Result<(), Error>;
 
     /// The liquidator repays up to `debt_to_cover` of the borrower's debt in market `debt` and
     /// receives collateral from market `collateral` (the same market for Morpho).

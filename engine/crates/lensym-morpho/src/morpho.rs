@@ -116,6 +116,29 @@ fn math<T>(v: Option<T>) -> Result<T, Error> {
     v.ok_or(Error::Math)
 }
 
+/// `(maxBorrow, borrowed)` of `p` as `_isHealthy` and the health factor compute them.
+fn max_borrow_and_borrowed(
+    p: &Position,
+    m: &Market,
+    lltv: U256,
+    collateral_price: U256,
+) -> Result<(U256, U256), Error> {
+    let borrowed = math(to_assets_up(
+        u(p.borrow_shares),
+        u(m.total_borrow_assets),
+        u(m.total_borrow_shares),
+    ))?;
+    let max_borrow = math(w_mul_down(
+        math(mul_div_down(
+            u(p.collateral),
+            collateral_price,
+            ORACLE_PRICE_SCALE,
+        ))?,
+        lltv,
+    ))?;
+    Ok((max_borrow, borrowed))
+}
+
 /// `toUint128` (UtilsLib).
 fn u128_of(x: U256) -> Result<u128, Error> {
     to_uint128(x).ok_or(Error::MaxUint128Exceeded)
@@ -211,20 +234,12 @@ impl MarketData {
 
     /// `_isHealthy` with a price (L527-539).
     fn is_healthy_at(&self, account: AccountId, collateral_price: U256) -> Result<bool, Error> {
-        let (p, m) = (self.position(account), &self.market);
-        let borrowed = math(to_assets_up(
-            u(p.borrow_shares),
-            u(m.total_borrow_assets),
-            u(m.total_borrow_shares),
-        ))?;
-        let max_borrow = math(w_mul_down(
-            math(mul_div_down(
-                u(p.collateral),
-                collateral_price,
-                ORACLE_PRICE_SCALE,
-            ))?,
+        let (max_borrow, borrowed) = max_borrow_and_borrowed(
+            &self.position(account),
+            &self.market,
             self.params.lltv,
-        ))?;
+            collateral_price,
+        )?;
         Ok(max_borrow >= borrowed)
     }
 
@@ -708,19 +723,8 @@ impl Morpho {
             return Ok(U256::MAX);
         }
         let (market, _, _) = math(m.accrued(block_timestamp(now_ms)))?;
-        let borrowed = math(to_assets_up(
-            u(p.borrow_shares),
-            u(market.total_borrow_assets),
-            u(market.total_borrow_shares),
-        ))?;
-        let max_borrow = math(w_mul_down(
-            math(mul_div_down(
-                u(p.collateral),
-                market_price(&m.params, prices)?,
-                ORACLE_PRICE_SCALE,
-            ))?,
-            m.params.lltv,
-        ))?;
+        let (max_borrow, borrowed) =
+            max_borrow_and_borrowed(&p, &market, m.params.lltv, market_price(&m.params, prices)?)?;
         math(w_div_down(max_borrow, borrowed))
     }
 
@@ -836,32 +840,6 @@ impl Protocol for Morpho {
         .map(|_| ())
     }
 
-    /// `repay` of `amount` assets, or of all the shares if `amount` covers the debt.
-    fn repay(
-        &mut self,
-        now_ms: u64,
-        account: AccountId,
-        market: MarketId,
-        amount: U256,
-    ) -> Result<U256, Error> {
-        let now = block_timestamp(now_ms);
-        self.atomic(market, |m, fr| {
-            m.accrue(now, fr)?;
-            let shares = u(m.position(account).borrow_shares);
-            let debt = math(to_assets_up(
-                shares,
-                u(m.market.total_borrow_assets),
-                u(m.market.total_borrow_shares),
-            ))?;
-            let (assets, shares) = if amount >= debt {
-                (U256::ZERO, shares)
-            } else {
-                (amount, U256::ZERO)
-            };
-            Ok(m.repay(now, fr, assets, shares, account)?.0)
-        })
-    }
-
     /// `supplyCollateral`.
     fn supply_collateral(
         &mut self,
@@ -871,36 +849,6 @@ impl Protocol for Morpho {
         amount: U256,
     ) -> Result<(), Error> {
         self.supply_collateral(market, amount, account)
-    }
-
-    /// `withdrawCollateral`; `U256::MAX` withdraws all the collateral.
-    fn withdraw_collateral(
-        &mut self,
-        now_ms: u64,
-        account: AccountId,
-        market: MarketId,
-        amount: U256,
-        prices: &[U256],
-    ) -> Result<U256, Error> {
-        let price = self.price(market, prices)?;
-        let amount = if amount == U256::MAX {
-            u(self.position(market, account).collateral)
-        } else {
-            amount
-        };
-        self.withdraw_collateral(block_timestamp(now_ms), market, amount, account, price)?;
-        Ok(amount)
-    }
-
-    /// `accrueInterest` on every market.
-    fn accrue(&mut self, now_ms: u64) -> Result<(), Error> {
-        let (now, fr) = (block_timestamp(now_ms), self.fee_recipient);
-        let mut markets = self.markets.clone();
-        for m in &mut markets {
-            m.accrue(now, fr)?;
-        }
-        self.markets = markets;
-        Ok(())
     }
 
     /// `liquidate` in market `collateral == debt`, repaying the borrower's shares worth up to

@@ -595,12 +595,7 @@ fn check_morpho(scenario: &Scenario) -> Result<(), ScenarioError> {
         }
         Ok(())
     };
-    let mut accounts: Vec<&str> = Vec::new();
     for p in &scenario.positions {
-        if accounts.contains(&p.account.as_str()) {
-            return Err(invalid("positions.account", "duplicate"));
-        }
-        accounts.push(&p.account);
         if !(p.supplies.is_empty() && p.borrows.is_empty()) {
             return Err(invalid(
                 "positions",
@@ -628,14 +623,6 @@ fn check_morpho(scenario: &Scenario) -> Result<(), ScenarioError> {
             "withdrawals",
             "not supported in a Morpho scenario yet",
         ));
-    }
-    Bridge::from_scenario(scenario)?;
-    for l in &scenario.liquidators {
-        if accounts.contains(&l.name.as_str()) {
-            return Err(invalid("liquidators.name", "duplicate account"));
-        }
-        accounts.push(&l.name);
-        Liquidator::new(scenario, l)?;
     }
     Ok(())
 }

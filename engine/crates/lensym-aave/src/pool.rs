@@ -623,6 +623,33 @@ impl AavePool {
             bad_debt: has_no_collateral_left,
         })
     }
+
+    /// `BorrowLogic.executeRepay` with the underlying (not aTokens), on one's own behalf.
+    pub fn repay(
+        &mut self,
+        now_ms: u64,
+        account: AccountId,
+        reserve: ReserveId,
+        amount: U256,
+    ) -> Result<U256, Error> {
+        self.check_reserve(reserve)?;
+        self.atomic(&[account], |p| {
+            p.repay_tx(block_timestamp(now_ms), account, reserve, amount)
+        })
+    }
+
+    /// What PoolConfigurator does around a parameter change (`setReserveFactor` L279/L287):
+    /// `executeSyncIndexesState` then `executeSyncRatesState`, for every reserve. Rates are
+    /// refreshed because accrual changes the utilization they depend on.
+    pub fn accrue(&mut self, now_ms: u64) -> Result<(), Error> {
+        let now = block_timestamp(now_ms);
+        self.atomic(&[], |p| {
+            p.reserves.iter_mut().try_for_each(|r| {
+                r.update_state(now)?;
+                r.update_rates(U256::ZERO, U256::ZERO)
+            })
+        })
+    }
 }
 
 impl Protocol for AavePool {
@@ -670,20 +697,6 @@ impl Protocol for AavePool {
         })
     }
 
-    /// `BorrowLogic.executeRepay` with the underlying (not aTokens), on one's own behalf.
-    fn repay(
-        &mut self,
-        now_ms: u64,
-        account: AccountId,
-        reserve: ReserveId,
-        amount: U256,
-    ) -> Result<U256, Error> {
-        self.check_reserve(reserve)?;
-        self.atomic(&[account], |p| {
-            p.repay_tx(block_timestamp(now_ms), account, reserve, amount)
-        })
-    }
-
     /// An Aave supply is the collateral (if enabled): `supply`.
     fn supply_collateral(
         &mut self,
@@ -693,31 +706,6 @@ impl Protocol for AavePool {
         amount: U256,
     ) -> Result<(), Error> {
         self.supply(now_ms, account, reserve, amount)
-    }
-
-    /// An Aave supply is the collateral (if enabled): `withdraw`.
-    fn withdraw_collateral(
-        &mut self,
-        now_ms: u64,
-        account: AccountId,
-        reserve: ReserveId,
-        amount: U256,
-        prices: &[U256],
-    ) -> Result<U256, Error> {
-        self.withdraw(now_ms, account, reserve, amount, prices)
-    }
-
-    /// What PoolConfigurator does around a parameter change (`setReserveFactor` L279/L287):
-    /// `executeSyncIndexesState` then `executeSyncRatesState`, for every reserve. Rates are
-    /// refreshed because accrual changes the utilization they depend on.
-    fn accrue(&mut self, now_ms: u64) -> Result<(), Error> {
-        let now = block_timestamp(now_ms);
-        self.atomic(&[], |p| {
-            p.reserves.iter_mut().try_for_each(|r| {
-                r.update_state(now)?;
-                r.update_rates(U256::ZERO, U256::ZERO)
-            })
-        })
     }
 
     /// `LiquidationLogic.executeLiquidationCall` with `receiveAToken = false`.
