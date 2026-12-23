@@ -27,3 +27,14 @@ test("pool survives Postgres dropping an idle connection", async () => {
   await dropped;
   expect((await clients.pg.query("SELECT 1 AS one")).rows).toEqual([{ one: 1 }]);
 });
+
+test("a checked-out client survives Postgres dropping its connection", async () => {
+  const db = await clients.pg.connect();
+  const [{ pid }] = (await db.query("SELECT pg_backend_pid() AS pid")).rows;
+  const ended = new Promise((r) => db.once("end", r)); // not events.once(): that would add an 'error' listener
+  await clients.pg.query("SELECT pg_terminate_backend($1)", [pid]);
+  await ended;
+  await expect(db.query("SELECT 1")).rejects.toThrow();
+  db.release();
+  expect((await clients.pg.query("SELECT 1 AS one")).rows).toEqual([{ one: 1 }]);
+});

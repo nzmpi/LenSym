@@ -214,6 +214,29 @@ test("engine down at start: 503, run failed, best-effort cancel", async () => {
   expect(engine.cancelled).toEqual([run.id]);
 });
 
+test.each([
+  ["after the engine accepts the run", undefined, /^engine unavailable: Error: postgres down$/],
+  ["while the engine is down", new ConnectError("connect ECONNREFUSED", Code.Unavailable), /^engine unavailable: connect ECONNREFUSED$/],
+])("Postgres lost %s: 500, then failed once Postgres is back, never started again", async (_, startError, error) => {
+  const query = vi.spyOn(pool, "query");
+  const startRun = vi.spyOn(engine, "startRun").mockImplementation(async () => {
+    query.mockRejectedValue(new Error("postgres down") as never);
+    if (startError) throw startError;
+    return { engineVersion: "0.1.0", gitSha: "abc123", scenarioHash: "a".repeat(64) };
+  });
+  try {
+    expect((await start()).statusCode).toBe(500);
+  } finally {
+    query.mockRestore();
+  }
+  const id = startRun.mock.calls[0][0].runId;
+  expect((await get(id)).status).toBe("pending");
+  await until(id, "failed");
+  expect((await get(id)).error).toMatch(error);
+  expect(startRun).toHaveBeenCalledTimes(1);
+  expect(engine.cancelled).toEqual([id]);
+});
+
 test("cancel: 202, then cancelled from the stream; 409 after; 404 unknown", async () => {
   const { id } = (await start()).json();
   const res = await cancel(id);

@@ -43,8 +43,9 @@ export function buildApp(clients: Pick<Clients, "pg" | "clickhouse" | "engine" |
     const [postgres, clickhouse, engine] = await Promise.all([
       check("postgres", () => clients.pg.query("SELECT 1")),
       check("clickhouse", async () => {
-        // A SELECT, unlike /ping, also checks the credentials.
-        const res = await clients.clickhouse.ping({ select: true });
+        // A SELECT, unlike /ping, also checks the credentials. Aborted: a hung ClickHouse would otherwise hold each
+        // check's connection for the client's 300 s request_timeout and use up its pool of 10.
+        const res = await clients.clickhouse.ping({ select: true, abort_signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
         if (!res.success) throw res.error;
       }),
       check("engine", async () => {

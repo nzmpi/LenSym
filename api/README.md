@@ -32,15 +32,15 @@ Back to the [main README](../README.md).
 ### Failed and cancelled runs
 
 - When a run is `failed` or `cancelled`, the engine deletes its partial ClickHouse rows.
-- If that delete fails, or a ClickHouse INSERT timed out (it can still commit after the delete), the run is `failed` and its message says the rows may remain; remove them by `run_id` as described under [Result sink](#result-sink).
-- A run the engine lost (it restarted; message "engine lost the run") keeps its rows; remove those by `run_id` too.
+- If that delete fails, or a ClickHouse INSERT timed out (it can still commit after the delete), the run is `failed` and its message says the rows may remain; remove them with `DELETE /runs/:id`, which also deletes the run.
+- A run the engine lost (it restarted; message "engine lost the run") keeps its rows; remove those the same way.
 
 ### Deleting runs
 
 - `DELETE /runs/:id` deletes a finished run: its rows in the four ClickHouse tables, then the run itself (204).
 - It returns 404 for an unknown run and 409 for a `pending`, `queued` or `running` one (cancel it first).
 - A 500 (e.g. a ClickHouse DELETE timed out after 300 s) leaves the run in place, so retry it.
-- Rows can still arrive after the delete in two rare cases: a timed-out INSERT that commits after the engine's cleanup, or a run the API marked failed on a 503 that still executes because its cancel was lost. Remove those by `run_id` as described under [Result sink](#result-sink).
+- Rows can still arrive after the delete in two rare cases: a timed-out INSERT that commits after the engine's cleanup, or a run the API marked failed on a 503 that still executes because its cancel was lost. The run is gone by then, so remove those by `run_id` with SQL, as described under [Result sink](#result-sink).
 
 ## Result sink
 
