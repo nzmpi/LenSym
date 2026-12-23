@@ -127,7 +127,7 @@ export class Runs {
         // The engine may have accepted the run and only the reply was lost.
         this.engine.cancelRun({ runId: id }, { timeoutMs: ENGINE_TIMEOUT_MS }).catch(() => {});
       }
-      const error = invalid ? message(err) : `engine unavailable: ${message(err)}`;
+      const error = invalid ? message(err) : `${err instanceof ConnectError ? "engine unavailable" : "could not start the run"}: ${message(err)}`;
       const run = await this.fail(id, error).catch((e) => {
         // Postgres is down: the follower records the failure once it is back, or the run would stay pending.
         this.follow(id, error);

@@ -215,7 +215,7 @@ test("engine down at start: 503, run failed, best-effort cancel", async () => {
 });
 
 test.each([
-  ["after the engine accepts the run", undefined, /^engine unavailable: Error: postgres down$/],
+  ["after the engine accepts the run", undefined, /^could not start the run: Error: postgres down$/],
   ["while the engine is down", new ConnectError("connect ECONNREFUSED", Code.Unavailable), /^engine unavailable: connect ECONNREFUSED$/],
 ])("Postgres lost %s: 500, then failed once Postgres is back, never started again", async (_, startError, error) => {
   const query = vi.spyOn(pool, "query");
