@@ -16,6 +16,10 @@ export function randomSeed() {
 
 // Not finished: Results waits for these, the run page follows them live.
 export const isActive = (s: string) => s === "pending" || s === "queued" || s === "running";
+// The run to show when `next` arrives. Replies and live events can cross, and a finished run never restarts,
+// so an older unfinished copy must not replace it.
+export const latest = <R extends { id: string; status: string }>(cur: R | undefined, next: R) =>
+  cur?.id === next.id && !isActive(cur.status) && isActive(next.status) ? cur : next;
 export const QUEUED_NOTE = "Queued behind another run";
 
 export const fmt = (n: number) => n.toLocaleString("en-US");

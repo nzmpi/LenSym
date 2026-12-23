@@ -2,10 +2,8 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { ApiError, api, followRun, type Progress, type Run, type RunStatus } from "./api.ts";
 import { Link } from "./App.tsx";
 import { navigate } from "./router.ts";
-import { QUEUED_NOTE, clock, eta, fmt } from "./run.ts";
+import { QUEUED_NOTE, clock, eta, fmt, isActive, latest } from "./run.ts";
 import { ErrorCard, when } from "./Scenarios.tsx";
-
-export const TERMINAL: RunStatus[] = ["completed", "failed", "cancelled"];
 
 const BADGE: Record<RunStatus, [label: string, bg: string, fg: string, icon: string]> = {
   pending: ["Pending", "#FFF4DB", "#7A4F00", "M12 6v6l4 2M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"],
@@ -41,7 +39,8 @@ export const startAndOpen = (r: Pick<Run, "scenarioId" | "scenarioVersion" | "se
 
 // One run: live progress over SSE, cancel, and the result hash (or the error) when it ends.
 export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHeadingElement | null> }) {
-  const [run, setRun] = useState<Run>();
+  const [run, setRunState] = useState<Run>();
+  const setRun = (r: Run) => setRunState((cur) => latest(cur, r));
   const [err, setErr] = useState<ApiError>();
   const [retry, setRetry] = useState(0);
   const [progress, setProgress] = useState<Progress>();
@@ -70,7 +69,7 @@ export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHe
         if (!live) return;
         loaded.current = true;
         setRun(r);
-        if (TERMINAL.includes(r.status)) return setLost(0);
+        if (!isActive(r.status)) return setLost(0);
         close = followRun(id, {
           status: setRun,
           progress: setProgress,
@@ -86,7 +85,7 @@ export function RunPage({ id, heading }: { id: string; heading: RefObject<HTMLHe
     };
   }, [id, retry]);
 
-  const active = run && !TERMINAL.includes(run.status);
+  const active = run && isActive(run.status);
   useEffect(() => {
     if (!active) return;
     const t = setInterval(() => setNow(Date.now()), 1000);

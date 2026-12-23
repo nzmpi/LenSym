@@ -1,6 +1,8 @@
 // Typed client for the LenSym API (api/src). Money and other U256 values stay decimal strings:
 // never parse them as JS numbers for display.
 
+import { isActive } from "./run.ts";
+
 export const API_BASE = "/api";
 
 export class ApiError extends Error {
@@ -137,7 +139,7 @@ export function followRun(
   es.addEventListener("status", (e) => {
     const run = JSON.parse((e as MessageEvent).data) as Run;
     on.status(run);
-    if (run.status === "completed" || run.status === "failed" || run.status === "cancelled") es.close();
+    if (!isActive(run.status)) es.close();
   });
   es.addEventListener("progress", (e) => on.progress(JSON.parse((e as MessageEvent).data) as Progress));
   es.onopen = () => on.connection?.(true);
