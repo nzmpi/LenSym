@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { QUEUED_NOTE, clock, eta, isActive, parsePaths, randomSeed, seedOk } from "./run.ts";
+import { QUEUED_NOTE, clock, eta, isActive, latest, parsePaths, randomSeed, seedOk } from "./run.ts";
 
 test("seed is a uint64 decimal string", () => {
   expect(seedOk("0")).toBe(true);
@@ -29,4 +29,17 @@ test("a queued run is active and says why it waits", () => {
   for (const s of ["pending", "queued", "running"]) expect(isActive(s)).toBe(true);
   for (const s of ["completed", "failed", "cancelled"]) expect(isActive(s)).toBe(false);
   expect(QUEUED_NOTE).toBe("Queued behind another run");
+});
+
+test("a late unfinished reply does not replace a finished run", () => {
+  const run = (status: string, id = "a") => ({ id, status });
+  const cancelled = run("cancelled");
+  expect(latest(cancelled, run("queued"))).toBe(cancelled);
+  for (const [cur, next] of [
+    [undefined, run("queued")],
+    [run("queued"), run("running")],
+    [run("queued"), run("cancelled")],
+    [cancelled, run("queued", "b")], // another run's page
+  ] as const)
+    expect(latest(cur, next)).toBe(next);
 });
