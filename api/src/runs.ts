@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fromJson, toJson } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { MetricQuantilesSchema, type StreamProgressResponse } from "@lensym/proto/engine";
@@ -49,12 +50,6 @@ export function parseStart(body: unknown) {
   }
   return { scenarioId, scenarioVersion: scenarioVersion as number | undefined, seed: BigInt(seed).toString(), numPaths: numPaths as number };
 }
-
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => (clearTimeout(t), resolve()), { once: true });
-  });
 
 const code = (err: unknown) => (err instanceof ConnectError ? err.code : undefined);
 const message = (err: unknown) => (err instanceof ConnectError ? err.rawMessage : String(err));
@@ -132,7 +127,12 @@ export class Runs {
         // The engine may have accepted the run and only the reply was lost.
         this.engine.cancelRun({ runId: id }, { timeoutMs: ENGINE_TIMEOUT_MS }).catch(() => {});
       }
-      const run = await this.fail(id, invalid ? message(err) : `engine unavailable: ${message(err)}`);
+      const error = invalid ? message(err) : `${err instanceof ConnectError ? "engine unavailable" : "could not start the run"}: ${message(err)}`;
+      const run = await this.fail(id, error).catch((e) => {
+        // Postgres is down: the follower records the failure once it is back, or the run would stay pending.
+        this.follow(id, error);
+        throw e;
+      });
       return { status: invalid ? (400 as const) : (503 as const), run };
     }
     this.follow(id);
@@ -235,7 +235,8 @@ export class Runs {
 
   // One background follower per run: starts it if pending, relays the engine's progress stream to SSE
   // subscribers, and writes the terminal status. Reconnects with backoff until the run ends.
-  private follow(id: string) {
+  // With `error`, the run already failed to start: only records that, and never starts it again.
+  private follow(id: string, error?: string) {
     if (this.followers.has(id)) return;
     const f: Follower = { subs: new Set() };
     this.followers.set(id, f);
@@ -248,6 +249,10 @@ export class Runs {
       let final: Run | undefined;
       while (!signal.aborted && !final) {
         try {
+          if (error !== undefined) {
+            final = await this.fail(id, error);
+            break;
+          }
           let run = await this.get(id);
           if (!run || TERMINAL.has(run.status)) {
             final = run;
@@ -293,7 +298,7 @@ export class Runs {
           }
         }
         if (!final) {
-          await sleep(delay, signal);
+          await sleep(delay, undefined, { signal }).catch(() => {}); // rejects only on abort, which ends the loop
           delay = Math.min(delay * 2, RETRY_MAX_MS);
         }
       }

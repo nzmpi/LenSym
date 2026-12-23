@@ -112,12 +112,15 @@ jobs:
           pr_comment: false
           push: false
 
-  # compose.yaml includes infra/docker-compose.yml; catches a broken quick start.
+  # compose.yaml includes infra/docker-compose.yml; catches a broken quick start (including web/nginx.conf).
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: docker compose build web api engine
+      - run: docker compose up -d --build --wait
+      - run: curl -fsS http://127.0.0.1:8080/api/health | jq -e '.engine == "ok"'
+      - if: failure()
+        run: docker compose logs
 
   notebooks:
     runs-on: ubuntu-latest

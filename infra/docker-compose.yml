@@ -21,7 +21,9 @@ services:
     build:
       context: ..
       dockerfile: api/Dockerfile
-    restart: unless-stopped
+    # Not unless-stopped: after a reboot Docker would bring back only this service, without its databases.
+    # on-failure still does after a power loss, so the retries are limited (about 100 s; then start it by hand).
+    restart: on-failure:10
     environment:
       DATABASE_URL: postgres://lensym:lensym@postgres:5432/lensym
       LENSYM_CLICKHOUSE_URL: http://clickhouse:8123

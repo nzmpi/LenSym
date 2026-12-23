@@ -14,11 +14,15 @@ export function createClients(config: Config) {
   const pool = new pg.Pool({ connectionString: config.databaseUrl, connectionTimeoutMillis: 5000 });
   // Without a listener, Postgres dropping an idle connection (restart) is an unhandled 'error' event that kills the process.
   pool.on("error", (err) => console.warn("postgres idle client error:", err.message));
+  // That covers idle clients only. On one checked out with pool.connect() the loss also rejects its queries, so the holder sees it there.
+  pool.on("connect", (client) => client.on("error", () => {}));
   return {
     pg: pool,
     clickhouse: createClickHouse({
       ...config.clickhouse,
       database: "lensym",
+      // The 30 s default would cut off DELETE /runs/:id, which allows each statement 300 s.
+      request_timeout: 300_000,
       // UInt64/UInt256 come back as strings, never as lossy JS numbers.
       clickhouse_settings: { output_format_json_quote_64bit_integers: 1 },
     }),
